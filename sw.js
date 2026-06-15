@@ -1,5 +1,5 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v19'; // demo seed task renamed "TikTok videos overdue" → "Film a TikTok" (no shame framing); bumped from v18
+var CACHE = 'pace-v20'; // nudge resume fix: re-check on visibilitychange/pageshow (iOS PWA background-resume); consume daily flag only on successful banner render; bumped from v19
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',

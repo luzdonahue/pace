@@ -55,16 +55,21 @@ function maybeShowNudge(){
   var mm = parseInt(parts[1], 10) || 0;
   if(isNaN(hh)) return;
   if(now.getHours() < hh || (now.getHours() === hh && now.getMinutes() < mm)) return;
-  // Past the reminder time and not shown today — show the nudge
-  try { localStorage.setItem(NUDGE_KEY, today); } catch(e){}
-  showNudgeBanner();
+  // Past the reminder time and not shown today — show the nudge.
+  // Only consume the once-per-day flag if the banner actually rendered, so a
+  // missed render (e.g. element not yet present) can retry on the next resume
+  // rather than silently burning the day.
+  if(showNudgeBanner()){
+    try { localStorage.setItem(NUDGE_KEY, today); } catch(e){}
+  }
 }
 
 function showNudgeBanner(){
   var el = document.getElementById('pace-reminder-nudge');
-  if(!el) return;
+  if(!el) return false;
   el.style.display = 'block';
   el.setAttribute('aria-hidden', 'false');
+  return true;
 }
 
 function hideNudgeBanner(){
@@ -160,5 +165,16 @@ document.addEventListener('DOMContentLoaded', function(){
   var dismissBtn = document.getElementById('pace-reminder-nudge-dismiss');
   if(dismissBtn) dismissBtn.addEventListener('click', hideNudgeBanner);
 });
+
+/* iOS PWA resume fix: an installed PWA is frequently resumed from the
+   background WITHOUT a fresh page load, so DOMContentLoaded never re-fires and
+   the nudge check above never runs on reopen. Re-check whenever the page
+   becomes visible again (visibilitychange) or is restored from the bfcache
+   (pageshow). maybeShowNudge is idempotent — its own date guard prevents
+   double-showing once it has actually rendered today. */
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'visible') maybeShowNudge();
+});
+window.addEventListener('pageshow', function(){ maybeShowNudge(); });
 
 })();
