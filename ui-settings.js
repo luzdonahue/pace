@@ -388,4 +388,22 @@ if(importBtn && importFile){
     reader.readAsText(file);
   });
 }
+
+/* In-app version line: show the build that's actually cached on THIS device
+   (the active `pace-vN` Cache Storage key) so a refresh can be confirmed at a
+   glance. Reads Cache Storage directly; falls back to the static marketing
+   label if it's unavailable. Numeric sort so e.g. pace-v20 < pace-v100. */
+(function showVersion(){
+  var el = document.getElementById('sett-version');
+  if(!el) return;
+  var base = 'Pace · v2.0';
+  if(typeof caches === 'undefined' || !caches.keys){ el.textContent = base; return; }
+  caches.keys().then(function(keys){
+    var build = (keys || []).filter(function(k){ return /^pace-v\d+/.test(k); })
+      .sort(function(a, b){
+        return (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0);
+      }).pop();
+    el.textContent = build ? (base + ' · ' + build) : base;
+  }).catch(function(){ el.textContent = base; });
+})();
 })();
