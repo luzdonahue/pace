@@ -234,6 +234,12 @@ function setupToggle(id, storeKey){
       if(!s2.prefs) s2.prefs={};
       s2.prefs.reminders = !s2.prefs.reminders;
       store.save();
+      // When enabling, seed a sensible default time so the field shows a real,
+      // obviously-editable time (e.g. 7:00 PM, matching "end of day") instead of
+      // a blank "--:--" that doesn't read as a settable field.
+      if(s2.prefs.reminders && window.PaceNotifications && !window.PaceNotifications.getReminder()){
+        window.PaceNotifications.setReminder('19:00');
+      }
       togReminders.classList.toggle('on', !!s2.prefs.reminders);
       togReminders.setAttribute('aria-checked', !!s2.prefs.reminders);
       updateReminderRow();

@@ -1,5 +1,5 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v21'; // in-app version line in Settings (reads active pace-vN cache); bumped from v20
+var CACHE = 'pace-v22'; // reminder time field: seed default 19:00 on enable + 44px touch targets; bumped from v21
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',
