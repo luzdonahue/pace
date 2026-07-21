@@ -228,6 +228,14 @@ if(cameraBtn && photoInput){
 
     var img = new Image();
     var reader = new FileReader();
+    // A bad/corrupt file must never leave the button stuck on "reading your note…"
+    function photoFail(){
+      window.Pace.showToast("Couldn't open that photo — try another one");
+      resetCameraUI();
+      photoInput.value = '';
+    }
+    reader.onerror = photoFail;
+    img.onerror = photoFail;
     reader.onload = function(ev){
       img.onload = function(){
         var MAX = 1200;
@@ -246,15 +254,33 @@ if(cameraBtn && photoInput){
           role: 'user',
           content: [
             {type:'image', source:{type:'base64', media_type:'image/jpeg', data: b64}},
-            {type:'text', text:'Transcribe all text in this image exactly. Reply with only the transcribed text, nothing else.'}
+            {type:'text', text:
+              'You read a photo for Pace, a gentle task app. The photo may be a handwritten note, ' +
+              'whiteboard, sticky notes, a screenshot, a printed page, or a scene.\n' +
+              'Extract the task-relevant content as plain text, one item per line, keeping the ' +
+              'writer’s own wording where legible. If a word is illegible or ambiguous, give ' +
+              'your best guess followed by (?). Ignore logos, decoration and unrelated background.\n' +
+              'If the image contains no readable to-do content at all, reply with exactly NO_TASKS ' +
+              'and nothing else.\n' +
+              'Otherwise reply with ONLY the extracted lines — no commentary, no headers.'}
           ]
         }], 1024)
         .then(function(text){
+          text = String(text || '').trim();
+          if(!text || text === 'NO_TASKS' || text.indexOf('NO_TASKS') === 0){
+            // Ask instead of guessing — the user knows what the photo meant.
+            window.Pace.showToast("I couldn't make out tasks in that photo — type or say what it was about?");
+            var taAsk = document.getElementById('dump-textarea');
+            if(taAsk) taAsk.focus();
+            return;
+          }
           var ta = document.getElementById('dump-textarea');
           var existing = ta.value;
           var sep = existing && !existing.endsWith('\n') ? '\n' : '';
-          ta.value = existing + sep + text.trim();
-          window.Pace.showToast("Note added — read it over, then sort.");
+          ta.value = existing + sep + text;
+          window.Pace.showToast(text.indexOf('(?)') > -1
+            ? "Note added — I marked words I wasn't sure of with (?)"
+            : "Note added — read it over, then sort.");
         })
         .catch(function(e){
           var msg = e && e.message ? e.message : "Couldn't read the photo — try again";
@@ -276,18 +302,20 @@ if(cameraBtn && photoInput){
 /* ===== FEATURE 2 — AI dump focus category injection ===== */
 (function(){
 'use strict';
-// Patch the AI dump call in openSortSheet to append focusCategory context
-var origOpenSortSheet = window._openSortSheet;
-// We patch by wrapping the claudeCall content appending
-// Since PaceAI.claudeCall is called with message content, we monkey-patch it
+// Patch the AI dump call in openSortSheet to append focusCategory context.
+// Scoped to DUMP prompts only — breakdown and photo prompts must stay clean
+// (a "weight these more urgent" hint makes no sense mid-breakdown).
 var origClaudeCall = window.PaceAI && window.PaceAI.claudeCall;
 if(window.PaceAI && origClaudeCall){
   window.PaceAI.claudeCall = function(messages, maxTokens){
-    if(window.Pace){
+    var isDumpPrompt = messages && messages.length>0 && messages[0].role==='user' &&
+      typeof messages[0].content === 'string' &&
+      messages[0].content.indexOf('You parse brain dumps') === 0;
+    if(window.Pace && isDumpPrompt){
       var state = window.Pace.store.get();
       var lastCI = state.checkins.length ? state.checkins[state.checkins.length-1] : null;
       var focus = lastCI && lastCI.focusCategory;
-      if(focus && messages && messages.length>0 && messages[0].role==='user'){
+      if(focus){
         var focusLabel = ({health:'Health',selfcare:'Self-care',creative:'Creative',work:'Work',admin:'Admin',home:'Home',social:'Social'})[focus]||focus;
         var orig = messages[0].content;
         if(typeof orig === 'string'){

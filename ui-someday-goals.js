@@ -6,7 +6,7 @@ var showScreen = window.Pace.showScreen;
 var renderToday = window.Pace.renderToday;
 function showToast(msg){
   var t=document.getElementById('global-toast');
-  t.innerHTML='<span>✨</span> '+msg;
+  t.innerHTML='<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   t.classList.add('is-shown');
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 }
@@ -155,7 +155,7 @@ window._renderSomeday = renderSomeday;
 var store = window.Pace.store;
 var showToast = function(msg){
   var t=document.getElementById('global-toast');
-  t.innerHTML='<span>✨</span> '+msg; t.classList.add('is-shown');
+  t.innerHTML='<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); t.classList.add('is-shown');
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 };
 var escHtml = window.Pace.escHtml; // S3: canonical quote-escaping variant from core-logic

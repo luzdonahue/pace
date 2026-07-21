@@ -423,7 +423,7 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
 .tl-row.tl-dragging{opacity:.6;box-shadow:0 8px 20px -6px rgba(40,30,20,.15);}
 .tl-swatch{width:9px;height:9px;border-radius:2px;flex-shrink:0;}
 .tl-name{flex:1;font-family:'DM Serif Display',serif;font-size:13.5px;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.tl-move-btn{background:transparent;border:none;cursor:pointer;width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--ink-faint);font-size:12px;border-radius:8px;flex-shrink:0;transition:background .15s;}
+.tl-move-btn{background:transparent;border:none;cursor:pointer;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--ink-faint);font-size:12px;border-radius:8px;flex-shrink:0;transition:background .15s;}
 .tl-move-btn:hover{background:var(--canvas);color:var(--ink);}
 /* ===== MONTH AT A GLANCE (weekly screen) ===== */
 .wk-month-glance{background:var(--paper-warm);border:.5px solid var(--rule);border-radius:18px;padding:16px 14px 14px;margin-top:18px;margin-bottom:4px;}
@@ -707,9 +707,9 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
 .btn-ci-primary{width:100%;min-height:50px;background:var(--ink);color:#FDFBF6;border:none;border-radius:16px;font-family:'DM Sans',sans-serif;font-size:15.5px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;}
 .btn-ci-primary .arr{font-family:'DM Serif Display',serif;font-style:italic;}
 .skip-ci{font-size:12px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px;background:none;border:none;cursor:pointer;font-family:inherit;}
-.tile-timer-pill{position:absolute;bottom:8px;right:8px;min-height:32px;padding:0 10px;border-radius:20px;background:rgba(255,255,255,.72);border:none;font-family:'DM Sans',sans-serif;font-size:11.5px;font-weight:600;color:#2A211A;cursor:pointer;backdrop-filter:blur(4px);z-index:5;}
+.tile-timer-pill{position:absolute;bottom:8px;right:8px;min-height:44px;padding:0 10px;border-radius:20px;background:rgba(255,255,255,.72);border:none;font-family:'DM Sans',sans-serif;font-size:11.5px;font-weight:600;color:#2A211A;cursor:pointer;backdrop-filter:blur(4px);z-index:5;}
 .tile-timer-pill.tile-timer-live{background:rgba(255,255,255,.9);}
-.ci-fpill{min-height:34px;padding:0 10px;border-radius:17px;background:transparent;border:1.3px solid var(--fpill-c);color:var(--ink);font-family:'DM Sans',sans-serif;font-size:11.5px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:5px;transition:background .15s;}
+.ci-fpill{min-height:44px;padding:0 10px;border-radius:17px;background:transparent;border:1.3px solid var(--fpill-c);color:var(--ink);font-family:'DM Sans',sans-serif;font-size:11.5px;font-weight:500;cursor:pointer;display:flex;align-items:center;gap:5px;transition:background .15s;}
 .ci-fpill::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--fpill-c);flex-shrink:0;}
 .ci-fpill.ci-fpill-active{background:color-mix(in srgb,var(--fpill-c) 18%,transparent);}
 </style>
@@ -1076,7 +1076,7 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
   <div style="text-align:center;margin-top:12px;margin-bottom:8px;">
     <button style="background:transparent;border:none;font-family:inherit;font-size:13px;color:var(--ink-faint);text-decoration:underline;text-underline-offset:3px;cursor:pointer;" id="sett-wins-link">your wins →</button>
   </div>
-  <div id="sett-version" style="text-align:center;font-size:10.5px;color:var(--ink-faint);letter-spacing:.14em;text-transform:uppercase;margin-top:8px;">Pace · v2.0</div>
+  <div id="sett-version" style="text-align:center;font-size:10.5px;color:var(--ink-faint);letter-spacing:.14em;text-transform:uppercase;margin-top:8px;">Pace · v2.1</div>
 </div>
 <nav class="tabbar"><div class="tab" data-tab="today"><div class="ic"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><div class="lb">Today</div></div><div class="tab" data-tab="sort"><div class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M7 6l10 6-10 6V6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></div><div class="lb">Sort</div></div><div class="tab" data-tab="someday"><div class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.5 5.5L20 9.3l-4 4 1 5.7-5-2.7-5 2.7 1-5.7-4-4 5.5-.8L12 3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></div><div class="lb">Someday</div></div><div class="tab" data-tab="goals"><div class="ic"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div><div class="lb">Goals</div></div><div class="tab active" data-tab="categories"><div class="ic"><svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg></div><div class="lb">Categories</div></div></nav>
 </section>
@@ -1351,6 +1351,10 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
 .dr-btn.primary{background:var(--health-hi);color:#3A2008;border:none;}
 .dr-btn.ghost{background:transparent;color:var(--ink-soft);border:1.2px solid var(--rule);}
 .dr-btn.dashed{background:transparent;color:var(--ink-soft);border:1.2px dashed #C8BFAE;}
+/* Breakdown granularity pills */
+.bd-gran{display:flex;gap:8px;margin:0 0 10px;}
+.bd-gran-btn{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--rule);background:var(--paper-warm);font-family:'DM Sans',sans-serif;font-size:13px;color:var(--ink);cursor:pointer;}
+.bd-gran-btn.on{border-color:#534AB7;color:#534AB7;background:#EDE8FF;font-weight:600;}
 /* Breakdown panel */
 .breakdown{position:absolute;left:0;right:0;top:0;bottom:0;background:var(--paper);border-radius:24px 24px 0 0;padding:22px 24px 28px;display:flex;flex-direction:column;transform:translateY(12px);opacity:0;transition:opacity .22s ease,transform .22s ease;z-index:5;pointer-events:none;}
 .breakdown.open{opacity:1;transform:translateY(0);pointer-events:auto;}
@@ -1495,6 +1499,10 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
     <div class="bd-title" id="bd-title"></div>
     <button class="bd-back" id="bd-back">← back</button>
     <p class="bd-help">These small steps replace the big task. You only need to do the first one.</p>
+    <div class="bd-gran" role="group" aria-label="Step size">
+      <button type="button" class="bd-gran-btn on" data-steps="3" aria-pressed="true">3 steps</button>
+      <button type="button" class="bd-gran-btn" data-steps="5" aria-pressed="false">5 smaller steps</button>
+    </div>
     <div class="bd-inputs" id="bd-inputs">
       <div class="bd-input-row"><input class="bd-input" type="text" placeholder="Step 1…" /><button class="bd-rm" type="button">×</button></div>
       <div class="bd-input-row"><input class="bd-input" type="text" placeholder="Step 2…" /><button class="bd-rm" type="button">×</button></div>
@@ -1522,8 +1530,8 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
     <p style="font-size:12.5px;color:#6E6258;margin:0 0 18px;line-height:1.5;" id="merge-sub">It coming up again might mean it matters more.</p>
     <div style="display:flex;flex-direction:column;gap:9px;">
       <button id="merge-btn-merge" style="min-height:46px;background:#2A211A;color:#FDFBF6;border:none;border-radius:14px;font-family:'DM Sans',sans-serif;font-size:14px;font-weight:500;cursor:pointer;">Merge — nudge it up</button>
-      <button id="merge-btn-keep" style="min-height:42px;background:transparent;border:1px solid #C8BFB0;border-radius:14px;font-family:'DM Sans',sans-serif;font-size:14px;color:#2A211A;cursor:pointer;">Keep both</button>
-      <button id="merge-btn-cancel" style="background:none;border:none;font-family:'DM Sans',sans-serif;font-size:12px;color:#A89E91;cursor:pointer;padding:4px;text-decoration:underline;text-underline-offset:3px;">cancel</button>
+      <button id="merge-btn-keep" style="min-height:44px;background:transparent;border:1px solid #C8BFB0;border-radius:14px;font-family:'DM Sans',sans-serif;font-size:14px;color:#2A211A;cursor:pointer;">Keep both</button>
+      <button id="merge-btn-cancel" style="background:none;border:none;font-family:'DM Sans',sans-serif;font-size:12px;color:#A89E91;cursor:pointer;min-height:44px;padding:4px 12px;text-decoration:underline;text-underline-offset:3px;">cancel</button>
     </div>
   </div>
 </div><!-- /frame -->

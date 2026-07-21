@@ -27,7 +27,7 @@ document.addEventListener('click', function(e){
 
 function showToast(msg){
   var t = document.getElementById('global-toast');
-  t.innerHTML = '<span>✨</span> '+msg;
+  t.innerHTML = '<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   t.classList.add('is-shown');
   setTimeout(function(){ t.classList.remove('is-shown'); }, 2200);
 }
@@ -64,7 +64,8 @@ function applyCheckinGreeting(){
       }
     }
   };
-  if(window.Pace) window.Pace.showScreen = showScreen;
+  // (window.Pace doesn't exist yet at this point in boot order — ui-dump-sort.js
+  // exports the live module binding of showScreen onto window.Pace later.)
 })();
 
 export { showScreen, showToast, applyCheckinGreeting };

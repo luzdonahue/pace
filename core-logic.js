@@ -53,17 +53,20 @@ function timeOfDay(){
 /* 2B: breakdown prompt — exactly 3 concrete verb-first steps, JSON-only reply
    (same contract style as buildDumpPrompt). Category, why and priority are NOT
    asked for: children inherit them from the parent at accept time. */
-function buildBreakdownPrompt(task){
+function buildBreakdownPrompt(task, stepCount){
+  var n = (stepCount === 5) ? 5 : 3; // two granularities only: 3 (default) or 5
+  var nWord = n === 5 ? 'five' : 'three';
   return 'You break one big task into tiny first steps for Pace, a gentle task app for people with limited energy.\n\n' +
   'OUTPUT — reply with ONLY a JSON array, no prose, no markdown fences. Each element exactly:\n' +
   '{"title": string, "energy": "body"|"mind"|"both"}\n\n' +
   'RULES\n' +
-  '1. EXACTLY 3 steps — the first three real moves, in the order they would actually happen. Not abstract phases, not themes.\n' +
+  '1. EXACTLY ' + n + ' steps — the first ' + nWord + ' real moves, in the order they would actually happen. Not abstract phases, not themes.\n' +
   '2. Each title starts with a concrete verb and names a physical, specific action a tired person could start in under a minute ("Find the phone number", "Put the form on the table" — never "Research options", "Plan", "Organize", "Figure out").\n' +
   '3. Keep each title under 10 words.\n' +
   '4. energy: "body" if the step is mostly physical, "mind" if mostly mental, "both" if mixed.\n\n' +
   'EXAMPLE\nTask: "Sort out car insurance"\nCorrect output:\n' +
   '[{"title":"Find the current policy email","energy":"mind"},{"title":"Write the renewal date on a sticky note","energy":"both"},{"title":"Open one comparison site","energy":"mind"}]\n\n' +
+  (n === 5 ? '(The example shows the format only — your reply must contain exactly 5 steps, each smaller than in the example.)\n\n' : '') +
   'Now break down this task. Reply with ONLY the JSON array.\nTask: "' + task.name + '"' +
   (task.why ? '\nWhy it matters to them: "' + String(task.why).slice(0,140) + '"' : '');
 }

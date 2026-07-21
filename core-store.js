@@ -149,7 +149,7 @@ var store = {
     if(!Array.isArray(s.categories) || !s.categories.length) s.categories=['health','selfcare','creative','work','admin','home','social'];
     // S3: clamp goal.color on every boot — guards against bad values from old imports
     if(Array.isArray(s.goals)) s.goals.forEach(function(g){
-      if(g && g.color && !/^#[0-9A-Fa-f]{3,8}$/.test(g.color)) g.color='#999999';
+      if(g && !/^#[0-9A-Fa-f]{3,8}$/.test(g.color||'')) g.color='#999999'; // also heals a MISSING color, matching sanitizeState
     });
     // item 4: event log — migrate existing installs
     if(!Array.isArray(s.events)) s.events=[];

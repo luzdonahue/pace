@@ -3,11 +3,10 @@
 'use strict';
 
 var store = window.Pace.store;
-var showScreen = window.Pace.showScreen;
 var renderToday = window.Pace.renderToday;
 var showToast = function(msg){
   var t = document.getElementById('global-toast');
-  t.innerHTML = '<span>✨</span> '+msg;
+  t.innerHTML = '<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   t.classList.add('is-shown');
   setTimeout(function(){ t.classList.remove('is-shown'); }, 2600);
 };

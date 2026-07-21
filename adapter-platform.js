@@ -11,8 +11,13 @@ function tick(){
   var now = Date.now();
   var rem = Math.max(0, Math.round((_state.endTime - now)/1000));
   _state.remaining = rem;
-  // repaint if renderToday available
-  if(window.Pace && window.Pace.renderToday) window.Pace.renderToday();
+  // Light repaint: update the live pill text in place instead of rebuilding the
+  // whole mosaic every second (full renders still happen on start/stop/finish).
+  var livePill = document.querySelector('.tile-timer-pill.tile-timer-live[data-timer-task="'+_state.taskId+'"]');
+  if(livePill){
+    var mm=Math.floor(rem/60), ss=rem%60;
+    livePill.textContent = (_state.paused?'⏸ ':'⏱ ')+mm+':'+(ss<10?'0':'')+ss;
+  }
   // update drawer status
   updateDrawerStatus();
   if(rem <= 0){
@@ -194,7 +199,7 @@ document.addEventListener('click', function(e){
   function hap(name){ return function(){ play(name); }; }
   document.addEventListener('click', function(e){
     var t = e.target;
-    if(t.closest('#act-done, #dr-done, .dr-btn') && /done/i.test((t.closest('.dr-btn')||{}).textContent||'')) play('done');
+    if(t.closest('#dr-done, .dr-btn') && /done/i.test((t.closest('.dr-btn')||{}).textContent||'')) play('done');
     else if(t.closest('#sort-do-now')) play('select');
     else if(t.closest('#sort-letgo') || (t.closest('button') && /let go/i.test((t.closest('button')||{}).textContent||''))) play('release');
     else if(t.closest('.prio-seg, .dr-pill, .ci-fpill, .ob-cat-pill')) play('tick');
@@ -273,8 +278,10 @@ document.addEventListener('click', function(e){
         _activeReject = function(err){ if(!settled){ settled = true; reject(err); } };
         // hard watchdog: never leave the user stuck
         var watchdog = setTimeout(function(){
-          window.PaceWhisper.cancel();
+          // Reject with 'timeout' BEFORE cancel(): cancel's 'cancelled' rejection
+          // would otherwise win and the "took too long" toast would never show.
           if(!settled){ settled = true; reject(new Error('timeout')); }
+          window.PaceWhisper.cancel();
         }, 120000);
         decodeTo16kMono(blob).then(function(mono){
           var w = getWorker();

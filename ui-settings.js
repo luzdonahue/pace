@@ -155,7 +155,10 @@ function setupCatDrag(row, fromIdx){
       var state=store.get();
       var cats=state.categories.slice();
       var moved=cats.splice(_dragFromIdx,1)[0];
-      var toIdx=best>_dragFromIdx?best:best;
+      // The shown insert line sits ABOVE row `best` (pre-drag indexing). After the
+      // splice removes the dragged row, later indexes shift down by one — correct
+      // for that on downward drags or the drop lands one row too low.
+      var toIdx=best>_dragFromIdx?best-1:best;
       cats.splice(toIdx,0,moved);
       state.categories=cats;
       store.save();
@@ -266,6 +269,13 @@ function setupToggle(id, storeKey){
   }
   // Show row if reminders already on (e.g. returning user)
   updateReminderRow();
+  // This IIFE runs before notificationAdapter.js loads (boot order), so the
+  // status text above rendered without window.PaceNotifications. Refresh it
+  // whenever the user actually opens the Categories/Settings screen.
+  document.addEventListener('click', function(e){
+    var tab = e.target.closest('[data-tab]');
+    if(tab && tab.dataset.tab==='categories') updateReminderRow();
+  });
 })();
 
 setupToggle('tog-flare','flare');

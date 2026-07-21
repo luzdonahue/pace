@@ -513,6 +513,7 @@ document.getElementById('dr-not-today').addEventListener('click', function(){
   }
   closeDrawer();
   renderToday();
+  showToast('Not today — that’s allowed. It’ll wait quietly.');
 });
 
 /* ===== EMOTION RESPONSES ===== */
@@ -587,6 +588,8 @@ document.getElementById('resp-open-anyway').addEventListener('click', function()
 /* 2B (replace, don't stack): accepting a breakdown swaps the parent for its
    steps atomically — see store.replaceTask. Cancel/back never touches state. */
 var _bdForTaskId = null; // which task the current bd-input fields were built for
+var _bdSteps = 3;        // granularity: 3 gentle steps (default) or 5 smaller ones
+var _bdAiSeq = 0;        // request token — a stale AI reply must never clobber newer fields
 
 function makeBdRow(n){
   var row = document.createElement('div');
@@ -600,29 +603,19 @@ function resetBdInputs(){
   ['bd-ai-status','bd-ai-hint'].forEach(function(id){ var el=document.getElementById(id); if(el) el.remove(); });
   var wrap = document.getElementById('bd-inputs');
   wrap.innerHTML = '';
-  for(var i=1;i<=3;i++) wrap.appendChild(makeBdRow(i));
+  for(var i=1;i<=_bdSteps;i++) wrap.appendChild(makeBdRow(i));
 }
 
-
-document.getElementById('dr-breakdown-btn').addEventListener('click', function(){
-  document.getElementById('breakdown').classList.add('open');
-  // Fresh 3 empty fields when this is a different task than the fields were
-  // built for — stale steps from another task must never be swapped in.
-  if(_openTaskId !== _bdForTaskId){
-    _bdForTaskId = _openTaskId;
-    resetBdInputs();
-  } else {
-    // Same task re-opened: keep what the user already typed or edited.
-    var hasText = false;
-    document.getElementById('bd-inputs').querySelectorAll('.bd-input').forEach(function(inp){ if(inp.value.trim()) hasText = true; });
-    if(hasText) return; // don't clobber their edits with a fresh AI call
-  }
-  // AI Breakdown: prefill exactly 3 steps if AI is available (proxy or BYOK key)
+/* AI prefill for the breakdown panel. Guarded against two races:
+   1. a reply for task A landing after the user switched to task B
+   2. a reply for the old granularity landing after the user changed step size */
+function requestBdAI(){
   if(!window.PaceAI || !window.PaceAI.available() || !_openTaskId) return;
   var state = store.get();
   var task = state.tasks.find(function(t){ return t.id===_openTaskId; });
   if(!task) return;
-  // show status line
+  var seq = ++_bdAiSeq;
+  var want = _bdSteps;
   var bdInputsEl = document.getElementById('bd-inputs');
   var oldStatus = document.getElementById('bd-ai-status');
   if(oldStatus) oldStatus.remove();
@@ -633,9 +626,11 @@ document.getElementById('dr-breakdown-btn').addEventListener('click', function()
   bdInputsEl.parentNode.insertBefore(statusEl, bdInputsEl);
   window.PaceAI.claudeCall([{
     role:'user',
-    content: buildBreakdownPrompt(task)
-  }], 512)
+    content: buildBreakdownPrompt(task, want)
+  }], 768)
   .then(function(raw){
+    // Stale reply (task switched, granularity changed, or panel closed): drop it.
+    if(seq !== _bdAiSeq || _openTaskId !== task.id || !document.getElementById('breakdown').classList.contains('open')) return;
     var json = raw.replace(/```[a-z]*\n?/gi,'').replace(/```/g,'').trim();
     var arr = JSON.parse(json);
     if(!Array.isArray(arr)) throw new Error('malformed');
@@ -643,14 +638,14 @@ document.getElementById('dr-breakdown-btn').addEventListener('click', function()
     var steps = [];
     arr.forEach(function(it){
       try {
-        if(steps.length >= 3) return; // exactly 3 — extras dropped
+        if(steps.length >= want) return; // extras dropped
         if(!it || typeof it !== 'object' || Array.isArray(it)) return; // malformed item: drop it
         var t = String(it.title||'').trim().slice(0,200);
         if(!t) return;
         steps.push({title:t, energy: VALID_ENERGY[it.energy] ? it.energy : 'both'});
       } catch(itemErr){ /* one bad item never sinks the batch */ }
     });
-    if(steps.length !== 3) throw new Error('malformed'); // fewer than 3 usable → manual fields stay
+    if(steps.length !== want) throw new Error('malformed'); // wrong count → manual fields stay
     // remove status, add hint note
     var st2 = document.getElementById('bd-ai-status');
     if(st2) st2.remove();
@@ -677,9 +672,43 @@ document.getElementById('dr-breakdown-btn').addEventListener('click', function()
   })
   .catch(function(){
     // AI failure or junk reply → quiet manual fallback: empty fields stay usable
+    if(seq !== _bdAiSeq) return; // a newer request owns the status line now
     var st3 = document.getElementById('bd-ai-status');
     if(st3) st3.remove();
   });
+}
+
+/* Granularity pills (Goblin-style step size): 3 gentle steps or 5 smaller ones.
+   Switching regenerates the suggestions at the new size. */
+document.querySelectorAll('.bd-gran-btn').forEach(function(btn){
+  btn.addEventListener('click', function(){
+    var n = Number(btn.dataset.steps) === 5 ? 5 : 3;
+    if(n === _bdSteps) return;
+    _bdSteps = n;
+    document.querySelectorAll('.bd-gran-btn').forEach(function(b){
+      var on = Number(b.dataset.steps) === n;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    resetBdInputs();
+    requestBdAI();
+  });
+});
+
+document.getElementById('dr-breakdown-btn').addEventListener('click', function(){
+  document.getElementById('breakdown').classList.add('open');
+  // Fresh empty fields when this is a different task than the fields were
+  // built for — stale steps from another task must never be swapped in.
+  if(_openTaskId !== _bdForTaskId){
+    _bdForTaskId = _openTaskId;
+    resetBdInputs();
+  } else {
+    // Same task re-opened: keep what the user already typed or edited.
+    var hasText = false;
+    document.getElementById('bd-inputs').querySelectorAll('.bd-input').forEach(function(inp){ if(inp.value.trim()) hasText = true; });
+    if(hasText) return; // don't clobber their edits with a fresh AI call
+  }
+  requestBdAI();
 });
 document.getElementById('bd-back').addEventListener('click', function(){
   document.getElementById('breakdown').classList.remove('open');

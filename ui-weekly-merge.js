@@ -4,7 +4,7 @@
 var store = window.Pace.store;
 function showToast(msg){
   var t=document.getElementById('global-toast');
-  t.innerHTML='<span>✨</span> '+msg; t.classList.add('is-shown');
+  t.innerHTML='<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); t.classList.add('is-shown');
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 }
 
@@ -383,7 +383,7 @@ var renderToday = function(){ if(window.Pace) window.Pace.renderToday(); };
 var showToast = function(msg){
   var t=document.getElementById('global-toast');
   if(!t) return;
-  t.innerHTML='<span>✨</span> '+msg; t.classList.add('is-shown');
+  t.innerHTML='<span>✨</span> '+String(msg).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); t.classList.add('is-shown');
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 };
 
@@ -491,8 +491,9 @@ function addTaskWithMerge(taskObj, onDone){
       store.addTask(taskObj);
       store.logEvent('task_added', {source:'manual', energy:taskObj.energy||'both', capacity:taskObj.capacity||'med', category:taskObj.category||'admin', types:taskObj.types||[], checkinLevel:store._checkinLevel()}); // item 4
     }
-    // cancel: do nothing
-    if(onDone) onDone();
+    // cancel: nothing is added — pass the choice so callers can preserve
+    // the user's typed text instead of wiping it.
+    if(onDone) onDone(choice);
   });
 }
 window._addTaskWithMerge = addTaskWithMerge;
@@ -508,20 +509,15 @@ if(eqa){
     var val = this.value.trim();
     if(!val) return;
     var el = this;
-    addTaskWithMerge({id:Math.random().toString(36).slice(2,10),name:val,category:'admin',priority:3,energy:'both',capacity:'med',types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null}, function(){
-      el.value='';
+    addTaskWithMerge({id:Math.random().toString(36).slice(2,10),name:val,category:'admin',priority:3,energy:'both',capacity:'med',types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null}, function(choice){
+      // cancel = "let me reconsider" — never discard what they typed
+      if(choice !== 'cancel') el.value='';
       renderToday();
     });
   });
 }
 
 /* --- Intercept: dump sort-sheet confirm (ss-confirm-btn, ss-save-btn) --- */
-function interceptConfirmSort(){
-  var origConfirm = window._confirmSortItems;
-  if(!origConfirm) return;
-  // We patch via queue approach
-}
-
 // Patch the ss-confirm & ss-save buttons to run merge queue
 function runMergeQueue(items, idx, added, done){
   if(idx >= items.length){
@@ -551,6 +547,10 @@ function runMergeQueue(items, idx, added, done){
       showToast('Merged — it’s moved up a little');
     } else if(choice==='keep'){
       added.push(item);
+    } else {
+      // cancel: don't add it, but don't lose it either — its text goes back
+      // into the dump box after the queue finishes.
+      (added._setAsideNames = added._setAsideNames||[]).push(item.name);
     }
     runMergeQueue(items, idx+1, added, done);
   });
@@ -571,10 +571,13 @@ function runMergeQueue(items, idx, added, done){
         store.addTask({id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category,priority:item.priority,energy:item.energy||'both',capacity:'med',types:[],why:whyVal2,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null});
         store.logEvent('task_added', {source:'dump', energy:item.energy||'both', capacity:'med', category:item.category||'admin', types:[], checkinLevel:store._checkinLevel()}); // item 4
       });
+      var setAside = toAdd._setAsideNames || [];
       var ta = document.getElementById('dump-textarea');
-      if(ta) ta.value='';
+      if(ta) ta.value = setAside.join('\n'); // cancelled items stay in the dump box, nothing is lost
       var sub = document.getElementById('ss-done-sub');
-      if(sub) sub.textContent = 'Added '+toAdd.length+' task'+(toAdd.length!==1?'s':'')+'. The biggest tile is what you said most loudly.';
+      if(sub) sub.textContent = 'Added '+toAdd.length+' task'+(toAdd.length!==1?'s':'')+'.'
+        + (setAside.length ? ' Kept '+setAside.length+' in your dump box for later.' : '')
+        + ' The biggest tile is what you said most loudly.';
       ['ss-step-1','ss-step-2'].forEach(function(id){ var el=document.getElementById(id); if(el) el.classList.add('hidden'); });
       var step3=document.getElementById('ss-step-3'); if(step3) step3.classList.remove('hidden');
     });
