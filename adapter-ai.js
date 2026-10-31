@@ -30,6 +30,12 @@ function deviceId(){
 }
 window._paceProxyActive = function(){ return !!proxyUrl(); };
 
+/* Hard ceiling on any AI call. A stalled phone connection can leave fetch pending
+   for minutes; past this the caller's catch() runs its normal fallback instead of
+   leaving the user staring at "sorting gently…". 45s covers a worst-case 4096-token dump. */
+var AI_TIMEOUT_MS = 45000;
+var AI_TIMEOUT_MSG = 'That took too long — try again on wifi';
+
 window.PaceAI = {
   getKey: function(){ return localStorage.getItem('pace.apikey') || ''; },
   _remainingToday: null,
@@ -39,17 +45,34 @@ window.PaceAI = {
   // one exception: the proxy is text-only, so it still requires a BYOK key.)
   available: function(){ return !!(proxyUrl() || this.getKey()); },
 
-  claudeCall: async function(messages, maxTokens){
-    if(proxyUrl()) return this._proxyCall(messages, maxTokens);
-    return this._byokCall(messages, maxTokens);
+  // opts.signal (optional AbortSignal): aborting it rejects with Error('cancelled').
+  // Every call also rejects with AI_TIMEOUT_MSG after AI_TIMEOUT_MS, whichever stage hangs.
+  claudeCall: function(messages, maxTokens, opts){
+    var userSignal = opts && opts.signal;
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var netSignal = ctrl ? ctrl.signal : undefined;
+    var work = proxyUrl()
+      ? this._proxyCall(messages, maxTokens, netSignal)
+      : this._byokCall(messages, maxTokens, netSignal);
+    var timer;
+    var guard = new Promise(function(_, reject){
+      timer = setTimeout(function(){ if(ctrl) ctrl.abort(); reject(new Error(AI_TIMEOUT_MSG)); }, AI_TIMEOUT_MS);
+      if(userSignal){
+        var onCancel = function(){ if(ctrl) ctrl.abort(); reject(new Error('cancelled')); };
+        if(userSignal.aborted) onCancel();
+        else userSignal.addEventListener('abort', onCancel, {once:true});
+      }
+    });
+    return Promise.race([work, guard]).finally(function(){ clearTimeout(timer); });
   },
 
   // Managed proxy path: no key in the browser; server holds it, rate-limits per device.
-  _proxyCall: async function(messages, maxTokens){
+  _proxyCall: async function(messages, maxTokens, signal){
     var resp;
     try {
       resp = await fetch(proxyUrl(), {
         method: 'POST',
+        signal: signal,
         headers: {
           'content-type': 'application/json',
           'x-pace-device': deviceId()
@@ -77,13 +100,14 @@ window.PaceAI = {
   },
 
   // BYOK path — unchanged from the pre-item-5 client (key pasted in Settings).
-  _byokCall: async function(messages, maxTokens){
+  _byokCall: async function(messages, maxTokens, signal){
     var key = this.getKey();
     if(!key) throw new Error('No API key set');
     var resp;
     try {
       resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
+        signal: signal,
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',
@@ -101,7 +125,8 @@ window.PaceAI = {
     }
     if(resp.status === 401) throw new Error("That key doesn't seem right — check Settings");
     if(!resp.ok) throw new Error("Couldn't reach the AI — using simple sorting instead");
-    var data = await resp.json();
+    var data;
+    try { data = await resp.json(); } catch(e){ throw new Error("Couldn't reach the AI — using simple sorting instead"); }
     if(data.content && data.content[0] && data.content[0].text) return data.content[0].text;
     throw new Error("Couldn't reach the AI — using simple sorting instead");
   }
@@ -307,7 +332,7 @@ if(cameraBtn && photoInput){
 // (a "weight these more urgent" hint makes no sense mid-breakdown).
 var origClaudeCall = window.PaceAI && window.PaceAI.claudeCall;
 if(window.PaceAI && origClaudeCall){
-  window.PaceAI.claudeCall = function(messages, maxTokens){
+  window.PaceAI.claudeCall = function(messages, maxTokens, opts){
     var isDumpPrompt = messages && messages.length>0 && messages[0].role==='user' &&
       typeof messages[0].content === 'string' &&
       messages[0].content.indexOf('You parse brain dumps') === 0;
@@ -324,7 +349,7 @@ if(window.PaceAI && origClaudeCall){
         }
       }
     }
-    return origClaudeCall.apply(this, [messages, maxTokens]);
+    return origClaudeCall.apply(this, [messages, maxTokens, opts]);
   };
 }
 })();

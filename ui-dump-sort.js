@@ -265,7 +265,10 @@ function showSortSheet(items, method){
   document.getElementById('sort-sheet').classList.add('open');
 }
 
+var _sortAbort = null; // live while an AI sort is in flight; a second tap aborts it
+
 function openSortSheet(){
+  if(_sortAbort){ _sortAbort.abort(); return; } // "tap to skip" → catch() → simple sort
   var text = document.getElementById('dump-textarea').value.trim();
   if(!text){ showToast('Add something to sort first'); return; }
   if(!window.PaceAI || !window.PaceAI.available()){
@@ -273,14 +276,19 @@ function openSortSheet(){
     return;
   }
   var btn = document.getElementById('dump-sort-btn');
-  btn.textContent = 'sorting gently…';
-  btn.disabled = true;
+  _sortAbort = window.AbortController ? new AbortController() : null;
+  if(_sortAbort){
+    btn.innerHTML = 'sorting gently… <span style="opacity:.65;font-size:13px">tap to skip</span>';
+  } else {
+    btn.textContent = 'sorting gently…';
+    btn.disabled = true; // no way to cancel on this browser; the AI timeout still bounds the wait
+  }
   // 4096 max_tokens: per-task objects now echo source_text and carry why/confidence,
   // so worst-case output is ~3× the dump length; 4096 covers a ~1000-token dump.
   window.PaceAI.claudeCall([{
     role:'user',
     content: buildDumpPrompt(text)
-  }], 4096)
+  }], 4096, {signal: _sortAbort ? _sortAbort.signal : undefined})
   .then(function(raw){
     var json = raw.replace(/```[a-z]*\n?/gi,'').replace(/```/g,'').trim();
     var arr = JSON.parse(json);
@@ -317,7 +325,9 @@ function openSortSheet(){
   })
   .catch(function(e){
     var msg = e && e.message;
-    if(msg && (msg.indexOf('key')+msg.indexOf('401'))>-2){
+    if(msg === 'cancelled'){
+      // user chose to skip — no error toast, just the simple sort
+    } else if(msg && (msg.indexOf('key')+msg.indexOf('401'))>-2){
       showToast(msg);
     } else {
       showToast("Couldn't reach the AI — using simple sorting instead");
@@ -325,6 +335,7 @@ function openSortSheet(){
     showSortSheet(parseDump(text), 'simple');
   })
   .finally(function(){
+    _sortAbort = null;
     btn.innerHTML = 'Sort into canvas <span style="font-size:17px">→</span>';
     btn.disabled = false;
   });
