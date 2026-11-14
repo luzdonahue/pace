@@ -458,7 +458,8 @@ function safeToInterrupt(){
   if(_openTaskId || _isOpen('drawer') || _isOpen('sort-sheet') || _isOpen('breakdown')) return false;
   if(_isShown('merge-modal')) return false;
   var fe = document.activeElement;
-  if(fe && (fe.tagName === 'TEXTAREA' || (fe.tagName === 'INPUT' && /^(text|search|)$/i.test(fe.type||''))) && fe.value && fe.value.trim()) return false;
+  var typing = fe && (fe.tagName === 'TEXTAREA' || (fe.tagName === 'INPUT' && /^(text|search|)$/i.test(fe.type||'')));
+  if(typing && fe.value && fe.value.trim() && fe.getClientRects().length) return false; // a visible field mid-typing
   return true;
 }
 var _dayCheckPending = false;
