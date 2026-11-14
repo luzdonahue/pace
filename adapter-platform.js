@@ -186,6 +186,9 @@ document.addEventListener('click', function(e){
     if(!on) play('select'); // a little hello when turning on
   };
   updateHapticsUI();
+  // Wired here, not with an inline onclick: the page CSP (script-src 'self') blocks inline handlers.
+  var hapTog = document.getElementById('haptics-toggle');
+  if(hapTog) hapTog.addEventListener('click', window.toggleHaptics);
 
   /* --- wiring via delegation (no edits inside other modules) --- */
   function hap(name){ return function(){ play(name); }; }

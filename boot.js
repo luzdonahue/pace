@@ -8,7 +8,7 @@ import './ui-shell.js';      // block 2: seam, router, tab bar, toast, greeting,
 import './ui-today.js';      // block 2: today render, drawer, breakdown
 import './ui-checkin.js';    // block 2: check-in, onboarding, today extras (view/flare/stale)
 import './ui-dump-sort.js';  // block 2: dump screen, sort sheet, INIT/boot + window exports
-import './adapter-ai.js';    // blocks 3 + 11: PaceAI, AI key settings, focus injection
+import './adapter-ai.js';    // block 3: PaceAI, AI key settings (focus hint now lives in buildDumpPrompt)
 import './ui-sort-screen.js';     // block 4
 import './ui-someday-goals.js';   // blocks 5 + 6
 import './ui-settings.js';        // block 7

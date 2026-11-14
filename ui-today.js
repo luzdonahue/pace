@@ -807,7 +807,7 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
     steps.push({ title: v.slice(0,200), energy: (en==='body'||en==='mind'||en==='both') ? en : 'both', capacity: (cap==='low'||cap==='med'||cap==='high') ? cap : 'low' });
   });
   if(steps.length < 1) return;
-  var today = new Date().toISOString().slice(0,10);
+  var today = localDateStr();
   var prioVal = (parent.priority>=1 && parent.priority<=5) ? parent.priority : 3;
   var whyVal = (parent.why && String(parent.why).trim()) ? String(parent.why).trim().slice(0,140) : '';
   var children = steps.map(function(s){
