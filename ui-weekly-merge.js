@@ -1,4 +1,6 @@
 /* ===== PHASE 2 — WEEKLY + PROOF SCREENS ===== */
+import { inferWeights } from './core-rank.js';
+import { guessCategory } from './core-logic.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -509,7 +511,8 @@ if(eqa){
     var val = this.value.trim();
     if(!val) return;
     var el = this;
-    addTaskWithMerge({id:Math.random().toString(36).slice(2,10),name:val,category:'admin',priority:3,energy:'both',capacity:'med',types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null}, function(choice){
+    var w = inferWeights(val); // weights from the words themselves, not a flat default
+    addTaskWithMerge({id:Math.random().toString(36).slice(2,10),name:val,category:guessCategory(val),priority:w.priority,energy:w.energy,capacity:w.capacity,types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null}, function(choice){
       // cancel = "let me reconsider" — never discard what they typed
       if(choice !== 'cancel') el.value='';
       renderToday();

@@ -1,5 +1,7 @@
 import { store } from './core-store.js';
-import { calcCapacity, escHtml } from './core-logic.js';
+import { calcCapacity, escHtml, guessCategory } from './core-logic.js';
+import { inferWeights, isOnPlate } from './core-rank.js';
+import { localDateStr } from './core-dates.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer } from './ui-today.js';
 
@@ -194,8 +196,10 @@ document.getElementById('empty-quick-add').addEventListener('keydown', function(
   if(e.key!=='Enter') return;
   var val = this.value.trim();
   if(!val) return;
-  store.addTask({id:Math.random().toString(36).slice(2,10),name:val,category:'admin',priority:3,energy:'both',capacity:'med',types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null});
-  store.logEvent('task_added', {source:'quick', energy:'both', capacity:'med', category:'admin', types:[], checkinLevel:store._checkinLevel()}); // item 4
+  // (superseded at boot by the merge-aware handler in ui-weekly-merge.js; kept in step with it)
+  var w = inferWeights(val), cat = guessCategory(val);
+  store.addTask({id:Math.random().toString(36).slice(2,10),name:val,category:cat,priority:w.priority,energy:w.energy,capacity:w.capacity,types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null});
+  store.logEvent('task_added', {source:'quick', energy:w.energy, capacity:w.capacity, category:cat, types:[], checkinLevel:store._checkinLevel()}); // item 4
   this.value='';
   renderToday();
 });
@@ -252,7 +256,7 @@ function checkStaleTop(visibleTasks){
   top3.forEach(function(t){ topIds[t.id]=1; });
   var dirty=false, candidate=null;
   state.tasks.forEach(function(t){
-    if(t.status!=='today') { if(t.topSince){ delete t.topSince; dirty=true; } return; }
+    if(!isOnPlate(t, localDateStr())) { if(t.topSince){ delete t.topSince; dirty=true; } return; }
     if(topIds[t.id]){
       if(!t.topSince){ t.topSince = now; t.minutesAtTop = t.minutesGiven||0; dirty=true; }
       var days = (now - t.topSince) / 86400000;

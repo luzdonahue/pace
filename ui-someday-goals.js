@@ -1,4 +1,5 @@
 /* ===== PHASE 2 — SOMEDAY SCREEN ===== */
+import { inferWeights } from './core-rank.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -223,7 +224,8 @@ function renderGoals(){
       e.stopPropagation();
       var nt = goal.nextTask;
       if(!nt) return;
-      var newTask = {id:Math.random().toString(36).slice(2,10),name:nt.name,category:nt.category||'creative',priority:nt.priority||2,energy:'mind',capacity:'med',types:[],why:goal.why,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+      var w = inferWeights(nt.name); // goal's own priority wins; energy/effort come from the words
+      var newTask = {id:Math.random().toString(36).slice(2,10),name:nt.name,category:nt.category||'creative',priority:nt.priority||w.priority,energy:w.energy,capacity:w.capacity,types:[],why:goal.why,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
       if(window._addTaskWithMerge){
         window._addTaskWithMerge(newTask, function(){
           window.Pace.renderToday();

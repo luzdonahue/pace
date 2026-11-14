@@ -1,4 +1,5 @@
 /* ===== PHASE 2 — SORT SCREEN ===== */
+import { rankedToday } from './ui-today.js';
 (function(){
 'use strict';
 
@@ -34,7 +35,7 @@ var _sortIdx   = 0;
 
 function buildSortQueue(){
   var state = store.get();
-  _sortQueue = state.tasks.filter(function(t){ return t.status==='today'; }).slice();
+  _sortQueue = rankedToday(state); // same order (and same filters) as the Today canvas
   _sortIdx = 0;
   _signals = {}; // reset per sort session
   renderSignal();

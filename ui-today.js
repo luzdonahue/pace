@@ -1,8 +1,15 @@
 import { store } from './core-store.js';
 import { catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfDay, buildBreakdownPrompt } from './core-logic.js';
 import { showToast } from './ui-shell.js';
+import { rankTasks, buildRankCtx, rankNote, nudgeBetween } from './core-rank.js';
+import { localDateStr } from './core-dates.js';
 
 /* ===== TODAY RENDER ===== */
+/* One ranking for every screen: build ctx here, order with rankTasks (core-rank.js). */
+function rankCtx(state){ return buildRankCtx(state || store.get(), localDateStr()); }
+function rankedToday(state){ state = state || store.get(); return rankTasks(state.tasks, rankCtx(state)); }
+
+/* Tile size is the task's weight: priority alone decides it, never its position. */
 function tileSize(priority){
   if(priority===1) return 's-hero';
   if(priority===2) return 's-lg';
@@ -13,17 +20,10 @@ function tileSize(priority){
 
 function renderToday(){
   var state = store.get();
-  var flareOn = !!(state.prefs && state.prefs.flare);
-  var todayTasks = state.tasks.filter(function(t){ return t.status==='today'; });
-  if(flareOn){ todayTasks = todayTasks.filter(function(t){ return t.priority <= 2; }); }
-  var lastCI2 = state.checkins.length ? state.checkins[state.checkins.length-1] : null;
-  var todayFocus = (lastCI2 && lastCI2.focusCategory) ? lastCI2.focusCategory : null;
-  todayTasks = todayTasks.slice().sort(function(a,b){
-    var ap = a.priority - (todayFocus && a.category===todayFocus ? 0.6 : 0) + (catRank(a.category) * 0.04);
-    var bp = b.priority - (todayFocus && b.category===todayFocus ? 0.6 : 0) + (catRank(b.category) * 0.04);
-    if(ap !== bp) return ap - bp;
-    return (a.rank||0) - (b.rank||0);
-  });
+  var ctx = rankCtx(state);
+  var flareOn = ctx.flare;
+  var todayTasks = rankTasks(state.tasks, ctx);
+  var todayFocus = ctx.focusCategory;
   var fb = document.getElementById('today-flare-banner');
   if(fb) fb.classList.toggle('show', flareOn);
   var fBtn = document.getElementById('today-flare-btn');
@@ -56,6 +56,13 @@ function renderToday(){
       }
       capNote.innerHTML = '<em>'+lbl+' capacity</em> — '+capInfo.tasks+' tasks suggested today.'+focChip;
     }
+  }
+  // One quiet line when today's check-in is shaping the order
+  var rankNoteEl = document.getElementById('strip-rank-note');
+  if(rankNoteEl){
+    var rn = rankNote(ctx);
+    rankNoteEl.textContent = rn;
+    rankNoteEl.style.display = rn ? '' : 'none';
   }
 
   // Late-night note
@@ -102,7 +109,7 @@ function renderToday(){
     tilesEl.innerHTML = '';
 
     visible.forEach(function(task, i){
-      var sz = tileSize(i===0 ? Math.min(task.priority,1) : task.priority);
+      var sz = tileSize(task.priority);
       var div = document.createElement('div');
       div.className = 'tile '+sz+' '+catCls(task.category);
       div.dataset.taskId = task.id;
@@ -179,14 +186,24 @@ var BAND_LABELS = ['urgent','high','medium','low','minimal'];
 var BAND_COLORS = ['#C14343','#C17A43','#A89E91','#7A9E7E','#A89E91'];
 var BAND_BG     = ['rgba(193,67,67,.07)','rgba(193,122,67,.07)','rgba(168,158,145,.07)','rgba(122,158,126,.07)','rgba(168,158,145,.07)'];
 
+function tlPrio(t){ var p = Number(t.priority); return (p>=1 && p<=5) ? Math.round(p) : 3; }
+/* The list's visual order: priority bands 1..5, each band in ranked (score) order. */
+function tlVisualOrder(tasks){
+  var out = [];
+  for(var p=1;p<=5;p++) tasks.forEach(function(t){ if(tlPrio(t)===p) out.push(t); });
+  return out;
+}
+
 function renderTodayList(tasks, container){
   container.innerHTML='';
-  // group by priority 1..5
+  var visual = tlVisualOrder(tasks);
+  // group by priority 1..5 (within a band, tasks keep the shared ranked order)
   for(var p=1;p<=5;p++){
     var band = p-1;
-    var bandTasks = tasks.filter(function(t){return t.priority===p;});
+    var bandTasks = visual.filter(function(t){return tlPrio(t)===p;});
     var sec = document.createElement('div');
     sec.className='tl-band';
+    sec.dataset.band = p;
     sec.style.background=BAND_BG[band];
     sec.style.borderRadius='12px';
     sec.style.padding='4px 4px 4px';
@@ -196,13 +213,13 @@ function renderTodayList(tasks, container){
     hd.innerHTML='<span class="tl-dot" style="background:'+BAND_COLORS[band]+'"></span>'+BAND_LABELS[band];
     sec.appendChild(hd);
     bandTasks.forEach(function(task){
-      sec.appendChild(makeTLRow(task, tasks));
+      sec.appendChild(makeTLRow(task, visual));
     });
     container.appendChild(sec);
   }
 }
 
-function makeTLRow(task, allTasks){
+function makeTLRow(task, visual){
   var row = document.createElement('div');
   row.className='tl-row';
   row.dataset.taskId=task.id;
@@ -223,52 +240,62 @@ function makeTLRow(task, allTasks){
 
   upBtn.addEventListener('click', function(e){
     e.stopPropagation();
-    moveTLTask(task.id, -1, allTasks);
+    moveTLTask(task.id, -1, visual);
   });
   dnBtn.addEventListener('click', function(e){
     e.stopPropagation();
-    moveTLTask(task.id, 1, allTasks);
+    moveTLTask(task.id, 1, visual);
   });
 
   // Whole-row drag (mousedown/touchstart pattern)
-  setupTLRowDrag(row, task, allTasks);
+  setupTLRowDrag(row, task, visual);
 
   return row;
 }
 
-function moveTLTask(taskId, dir, allTasks){
+/* Put a task at `toIdx` of the list's visual order with `newPriority`, and make the
+   shared ranking agree: a small per-task nudge places it between its new same-band
+   neighbours, and manual ranks are renumbered to the new order (ties stay put).
+   One save; every screen then shows the same order. */
+function placeTLTask(taskId, toIdx, newPriority, visual){
   var state = store.get();
-  var task = state.tasks.find(function(t){return t.id===taskId;});
+  var task = visual.find(function(t){return t.id===taskId;});
   if(!task) return;
-  // find all today tasks sorted same way
-  var sorted = allTasks.slice();
-  var idx = sorted.findIndex(function(t){return t.id===taskId;});
-  var newIdx = idx + dir;
-  if(newIdx < 0) newIdx = 0;
-  if(newIdx >= sorted.length) newIdx = sorted.length - 1;
-  if(newIdx === idx) return;
-
-  var neighbor = sorted[newIdx];
-  // moving across band boundary?
-  var newPriority = task.priority;
-  if(dir < 0 && newIdx < idx && neighbor.priority < task.priority){
-    newPriority = neighbor.priority;
-  } else if(dir > 0 && newIdx > idx && neighbor.priority > task.priority){
-    newPriority = neighbor.priority;
-  }
-  // compute rank: slot between neighbors
-  var prevT = sorted[newIdx - 1];
-  var nextT = sorted[newIdx + (dir>0?1:0)];
-  var prevRank = (prevT && prevT.id !== taskId) ? (prevT.rank||0) : -1;
-  var nextRank = (nextT && nextT.id !== taskId) ? (nextT.rank||0) : prevRank + 2;
-  var newRank = (prevRank + nextRank) / 2;
-
-  store.updateTask(taskId, {priority: newPriority, rank: newRank});
+  var order = visual.filter(function(t){return t.id!==taskId;});
+  toIdx = Math.max(0, Math.min(order.length, toIdx));
+  order.splice(toIdx, 0, task);
+  var above = order[toIdx-1] && tlPrio(order[toIdx-1])===newPriority ? order[toIdx-1] : null;
+  var below = order[toIdx+1] && tlPrio(order[toIdx+1])===newPriority ? order[toIdx+1] : null;
+  var nudge = nudgeBetween(task, newPriority, above, below, rankCtx(state));
+  order.forEach(function(t, k){
+    var live = state.tasks.find(function(x){return x.id===t.id;});
+    if(live) live.rank = k;
+  });
+  var liveTask = state.tasks.find(function(x){return x.id===taskId;});
+  if(liveTask){ liveTask.priority = newPriority; liveTask.nudge = nudge; }
+  store.save();
   renderToday();
 }
 
+/* ▲/▼: one step. At the edge of a band the task first steps into the next band
+   (its priority changes by one) and lands at that band's near end. */
+function moveTLTask(taskId, dir, visual){
+  var idx = visual.findIndex(function(t){return t.id===taskId;});
+  if(idx < 0) return;
+  var task = visual[idx];
+  var p = tlPrio(task);
+  var neighbor = visual[idx + dir];
+  if(neighbor && tlPrio(neighbor)===p){
+    placeTLTask(taskId, idx + dir, p, visual);
+    return;
+  }
+  var np = Math.max(1, Math.min(5, p + dir));
+  if(np === p) return;
+  placeTLTask(taskId, idx, np, visual);
+}
+
 var _tlDragId = null;
-function setupTLRowDrag(row, task, allTasks){
+function setupTLRowDrag(row, task, visual){
   function onStart(e){
     if(e.target.closest('.tl-move-btn')) return;
     _tlDragId = task.id;
@@ -297,9 +324,9 @@ function setupTLRowDrag(row, task, allTasks){
         if(d<bestDist){bestDist=d;best=ri;}
       });
       if(best>=0){
-        var targetTask = allTasks[best];
+        var targetTask = visual[best];
         if(targetTask && targetTask.id !== task.id){
-          moveTLTaskTo(task.id, targetTask.id, allTasks);
+          moveTLTaskTo(task.id, targetTask.id, visual);
         }
       }
     }
@@ -313,15 +340,30 @@ function setupTLRowDrag(row, task, allTasks){
   row.addEventListener('touchstart', onStart, {passive:true});
 }
 
-function moveTLTaskTo(dragId, targetId, allTasks){
-  var dragTask = allTasks.find(function(t){return t.id===dragId;});
-  var targetTask = allTasks.find(function(t){return t.id===targetId;});
+/* Drag: the dragged task takes the target's place (and band); the target moves one down. */
+function moveTLTaskTo(dragId, targetId, visual){
+  var dragTask = visual.find(function(t){return t.id===dragId;});
+  var targetTask = visual.find(function(t){return t.id===targetId;});
   if(!dragTask||!targetTask) return;
-  store.updateTask(dragId, {priority: targetTask.priority, rank: (targetTask.rank||0) - 0.5});
-  renderToday();
+  var rest = visual.filter(function(t){return t.id!==dragId;});
+  var toIdx = rest.indexOf(targetTask);
+  placeTLTask(dragId, toIdx, tlPrio(targetTask), visual);
 }
 
 window.renderToday = renderToday;
+
+/* Re-render whenever Today comes back into view, so changes made elsewhere
+   (category order, flare in settings, a new check-in) show in the new order. */
+(function(){
+  var todayScreen = document.querySelector('[data-screen="today"]');
+  if(!todayScreen || typeof MutationObserver === 'undefined') return;
+  var wasActive = todayScreen.classList.contains('active');
+  new MutationObserver(function(){
+    var isActive = todayScreen.classList.contains('active');
+    if(isActive && !wasActive) renderToday();
+    wasActive = isActive;
+  }).observe(todayScreen, {attributes:true, attributeFilter:['class']});
+})();
 
 /* ===== DRAWER ===== */
 var _openTaskId = null;
@@ -433,6 +475,7 @@ document.querySelectorAll('[data-energy]').forEach(function(p){
     store.updateTask(_openTaskId, {energy:p.dataset.energy});
     store.logEvent('task_edited', {field:'energy', checkinLevel:store._checkinLevel()}); // item 4
     document.querySelectorAll('[data-energy]').forEach(function(x){ x.classList.toggle('on', x===p); });
+    renderToday(); // energy type is a ranking weight: re-rank now
   });
 });
 
@@ -442,6 +485,7 @@ document.querySelectorAll('[data-cap]').forEach(function(p){
     store.updateTask(_openTaskId, {capacity:p.dataset.cap});
     store.logEvent('task_edited', {field:'capacity', checkinLevel:store._checkinLevel()}); // item 4
     document.querySelectorAll('[data-cap]').forEach(function(x){ x.classList.toggle('on', x===p); });
+    renderToday(); // effort is a ranking weight: re-rank now
   });
 });
 
@@ -755,4 +799,4 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
 });
 
 
-export { renderToday, openDrawer, closeDrawer, _openTaskId };
+export { renderToday, openDrawer, closeDrawer, _openTaskId, rankCtx, rankedToday, tileSize };
