@@ -4,6 +4,7 @@ import { inferWeights, isOnPlate } from './core-rank.js';
 import { localDateStr } from './core-dates.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer } from './ui-today.js';
+import { localDateStr } from './core-dates.js';
 
 /* ===== MORNING CHECK-IN SLIDERS ===== */
 var ciValues = {energy:6, pain:3, focus:5, mood:5};
@@ -64,7 +65,7 @@ document.querySelectorAll('.ci-fpill').forEach(function(pill){
 
 document.getElementById('ci-continue').addEventListener('click', function(){
   // capacity stored via the same formula the check-in screen displays (calcCapacity: energy+focus+inverted pain)
-  var ci = {date:new Date().toISOString().slice(0,10), energy:ciValues.energy, pain:ciValues.pain, focus:ciValues.focus, mood:ciValues.mood, capacity:calcCapacity({energy:ciValues.energy, pain:ciValues.pain, focus:ciValues.focus}).level, focusCategory:_ciFocusCategory||null};
+  var ci = {date:localDateStr(), at:new Date().toISOString(), energy:ciValues.energy, pain:ciValues.pain, focus:ciValues.focus, mood:ciValues.mood, capacity:calcCapacity({energy:ciValues.energy, pain:ciValues.pain, focus:ciValues.focus}).level, focusCategory:_ciFocusCategory||null};
   store.saveCheckin(ci);
   store.logEvent('checkin', {level:ci.capacity, energy:ci.energy, focus:ci.focus, pain:ci.pain, mood:ci.mood}); // item 4
   renderToday();
@@ -249,7 +250,7 @@ function checkStaleTop(visibleTasks){
   if(!nudgeEl) return;
   nudgeEl.style.display='none';
   var state = store.get();
-  var today = new Date().toISOString().slice(0,10);
+  var today = localDateStr();
   var now = Date.now();
   var top3 = visibleTasks.slice(0,3);
   var topIds = {};
@@ -298,7 +299,7 @@ function checkStaleTop(visibleTasks){
   });
   if(sn) sn.addEventListener('click', function(){
     var t=nudgeTask(); if(!t) return;
-    store.updateTask(t.id, {staleSnooze: new Date().toISOString().slice(0,10)});
+    store.updateTask(t.id, {staleSnooze: localDateStr()});
     renderToday();
   });
 })();

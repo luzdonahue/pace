@@ -1,6 +1,8 @@
 /* ===== PHASE 2 — WEEKLY + PROOF SCREENS ===== */
 import { inferWeights } from './core-rank.js';
-import { guessCategory } from './core-logic.js';
+// One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
+import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
+import { localDateStr, localDayOfISO } from './core-dates.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -19,18 +21,6 @@ var MONS_LONG=['January','February','March','April','May','June','July','August'
 
 var _wkOffset = 0; // 0=current week, -1=prev, etc.
 
-function getMondayOfWeek(offset){
-  var now = new Date();
-  var day = now.getDay(); // 0=Sun
-  var diffToMon = (day===0) ? -6 : 1-day;
-  var mon = new Date(now.getFullYear(), now.getMonth(), now.getDate()+diffToMon + offset*7);
-  return mon;
-}
-
-function dateStr(d){
-  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-}
-
 function renderWeekly(){
   var state = store.get();
   var mon = getMondayOfWeek(_wkOffset);
@@ -48,7 +38,7 @@ function renderWeekly(){
   // stats
   var doneTasks = state.tasks.filter(function(t){
     if(t.status!=='done'||!t.completedAt) return false;
-    var cd = t.completedAt.slice(0,10);
+    var cd = localDayOfISO(t.completedAt);
     return cd >= dateStr(weekDates[0]) && cd <= dateStr(weekDates[6]);
   });
   var statsEl = document.getElementById('wk-stats');
@@ -88,7 +78,7 @@ function renderWeekly(){
     weekDates.forEach(function(d){
       var ds = dateStr(d);
       var isToday = ds===todayStr;
-      var dayDone = state.tasks.filter(function(t){ return t.status==='done'&&t.completedAt&&t.completedAt.slice(0,10)===ds; });
+      var dayDone = state.tasks.filter(function(t){ return t.status==='done'&&t.completedAt&&localDayOfISO(t.completedAt)===ds; });
       var dayRow = document.createElement('div');
       dayRow.className = 'wk-day'+(isToday?' is-today':'');
       var tilesHtml = dayDone.map(function(t){
@@ -113,7 +103,7 @@ function renderWeekly(){
     var sortedCats = Object.keys(cats2).sort(function(a,b){return cats2[b]-cats2[a];});
     var heaviestDay = weekDates.reduce(function(best,d){
       var ds2=dateStr(d);
-      var cnt=state.tasks.filter(function(t){return t.status==='done'&&t.completedAt&&t.completedAt.slice(0,10)===ds2;}).length;
+      var cnt=state.tasks.filter(function(t){return t.status==='done'&&t.completedAt&&localDayOfISO(t.completedAt)===ds2;}).length;
       return cnt>best.cnt?{d:d,cnt:cnt}:best;
     },{d:weekDates[0],cnt:0});
     var topCat2 = sortedCats[0];
@@ -175,7 +165,7 @@ function renderMonthGlance(){
     var isToday  = ds === todayStr;
 
     var dayDone = state.tasks.filter(function(t){
-      return t.status==='done' && t.completedAt && t.completedAt.slice(0,10)===ds;
+      return t.status==='done' && t.completedAt && localDayOfISO(t.completedAt)===ds;
     });
 
     var topColor = null;
@@ -286,14 +276,14 @@ function renderProof(){
   var weekDates=[];
   for(var i=0;i<7;i++){ weekDates.push(new Date(mon.getFullYear(),mon.getMonth(),mon.getDate()+i)); }
   var weekDone = doneTasks.filter(function(t){
-    var cd=t.completedAt&&t.completedAt.slice(0,10);
+    var cd=t.completedAt&&localDayOfISO(t.completedAt);
     return cd>=dateStr(weekDates[0])&&cd<=dateStr(weekDates[6]);
   });
   // month
   var monthStart = new Date(now.getFullYear(),now.getMonth(),1);
   var monthEnd   = new Date(now.getFullYear(),now.getMonth()+1,0);
   var monthDone = doneTasks.filter(function(t){
-    var cd=t.completedAt&&t.completedAt.slice(0,10);
+    var cd=t.completedAt&&localDayOfISO(t.completedAt);
     return cd>=dateStr(monthStart)&&cd<=dateStr(monthEnd);
   });
 
@@ -315,7 +305,7 @@ function renderProof(){
     weekRow.innerHTML='';
     weekDates.forEach(function(d){
       var ds=dateStr(d);
-      var dayDone=doneTasks.filter(function(t){return t.completedAt&&t.completedAt.slice(0,10)===ds;});
+      var dayDone=doneTasks.filter(function(t){return t.completedAt&&localDayOfISO(t.completedAt)===ds;});
       var topCatCol=null;
       if(dayDone.length){
         var cats={};
@@ -341,7 +331,7 @@ function renderProof(){
     for(var dd=1;dd<=daysInMonth;dd++){
       var dObj=new Date(now.getFullYear(),now.getMonth(),dd);
       var ds2=dateStr(dObj);
-      var dayDone2=doneTasks.filter(function(t){return t.completedAt&&t.completedAt.slice(0,10)===ds2;});
+      var dayDone2=doneTasks.filter(function(t){return t.completedAt&&localDayOfISO(t.completedAt)===ds2;});
       var topCatCol2=null;
       if(dayDone2.length){
         var cats2={};
@@ -355,20 +345,6 @@ function renderProof(){
       monthGrid.appendChild(pm);
     }
   }
-}
-
-function calcStreak(state){
-  var now = new Date();
-  var streak=0;
-  var d=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-  while(true){
-    var ds=dateStr(d);
-    var hasDone=state.tasks.some(function(t){return t.status==='done'&&t.completedAt&&t.completedAt.slice(0,10)===ds;});
-    if(!hasDone) break;
-    streak++;
-    d.setDate(d.getDate()-1);
-  }
-  return streak;
 }
 
 window._renderWeekly=renderWeekly;
@@ -478,10 +454,11 @@ function addTaskWithMerge(taskObj, onDone){
   }
   showMergeModal(taskObj.name, existing).then(function(choice){
     if(choice === 'merge'){
-      var today = new Date().toISOString().slice(0,10);
+      var today = localDateStr();
       var updates = {
         priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1
+        repeatCount: (existing.repeatCount||1)+1,
+        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
       };
       if(existing.status === 'someday') updates.status = 'today';
       var notes = (existing.notes||[]).slice();
@@ -537,10 +514,11 @@ function runMergeQueue(items, idx, added, done){
   }
   showMergeModal(item.name, existing).then(function(choice){
     if(choice === 'merge'){
-      var today = new Date().toISOString().slice(0,10);
+      var today = localDateStr();
       var updates = {
         priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1
+        repeatCount: (existing.repeatCount||1)+1,
+        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
       };
       if(existing.status==='someday') updates.status='today';
       var notes = (existing.notes||[]).slice();

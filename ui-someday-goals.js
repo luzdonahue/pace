@@ -161,26 +161,13 @@ var showToast = function(msg){
 };
 var escHtml = window.Pace.escHtml; // S3: canonical quote-escaping variant from core-logic
 
-// Seed default goals if missing
-var GOAL_DEFAULTS = [
-  {id:'g1',name:'Build Pace app',why:'I want to make something that helps people like me feel less alone.',pct:35,color:'#1D9E75',expanded:true,
-   tasks:['Finish phase 2 JS','Write onboarding copy','Test with 3 users'],
-   nextTask:{name:'Fix sort screen bugs',category:'creative',priority:2}},
-  {id:'g2',name:'Stabilise my health routine',why:'Consistency is the only thing that actually moves the needle.',pct:55,color:'#EF9F27',expanded:false,
-   tasks:['Track symptoms daily','Schedule PT 2x/week'],
-   nextTask:{name:'Log symptoms today',category:'health',priority:2}},
-  {id:'g3',name:'Finish the mosaic project',why:'Creative output is proof I\'m still here, still making.',pct:20,color:'#D4537E',expanded:false,
-   tasks:['Grout the bottom panel','Source more glass tiles'],
-   nextTask:{name:'Grout bottom panel — 1 hour',category:'creative',priority:3}},
-  {id:'g4',name:'Get finances in order',why:'Money stress makes everything else harder.',pct:10,color:'#D85A30',expanded:false,
-   tasks:['Complete audit spreadsheet','Set up auto-savings'],
-   nextTask:{name:'Open the audit spreadsheet',category:'admin',priority:3}}
-];
-
+/* First run starts with NO goals. Sample goals are opt-in via Settings →
+   "Load sample data" (SAMPLE_GOALS in core-store). Existing goals are never
+   touched — this only makes sure the list exists. */
 function ensureGoals(){
   var state = store.get();
-  if(!state.goals || state.goals.length===0){
-    state.goals = JSON.parse(JSON.stringify(GOAL_DEFAULTS));
+  if(!Array.isArray(state.goals)){
+    state.goals = [];
     store.save();
   }
 }
@@ -191,6 +178,11 @@ function renderGoals(){
   var list = document.getElementById('goals-list');
   if(!list) return;
   list.innerHTML='';
+  if(!state.goals.length){
+    list.innerHTML = '<div class="goals-empty" style="font-size:13px;color:var(--ink-soft);line-height:1.5;padding:14px 4px;">'+
+      'No goals yet — and that’s fine. When something bigger matters to you, add it below and Pace will help you take a small step toward it.</div>';
+    return;
+  }
   state.goals.forEach(function(goal, gi){
     var card = document.createElement('div');
     card.className='goal-card';
@@ -209,7 +201,7 @@ function renderGoals(){
         '<div class="goal-why">'+escHtml(goal.why)+'</div>'+
         '<div class="goal-eyebrow">Linked tasks</div>'+
         '<div class="goal-linked">'+
-          goal.tasks.map(function(tn){
+          (goal.tasks||[]).map(function(tn){
             return '<div class="goal-link"><div class="ll-dot" style="background:'+escHtml(goal.color)+'"></div><div class="ll-name">'+escHtml(tn)+'</div></div>';
           }).join('')+
         '</div>'+

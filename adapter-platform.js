@@ -50,16 +50,8 @@ function updateDrawerStatus(){
   }
   var rem = _state.remaining||0;
   var mm=Math.floor(rem/60); var ss=rem%60;
-  var openId = null;
-  var drName = document.getElementById('dr-name');
-  if(drName){
-    var state = window.Pace ? window.Pace.store.get() : null;
-    if(state){
-      var t2 = state.tasks.find(function(t){ return t.name===drName.textContent; });
-      if(t2) openId = t2.id;
-    }
-  }
-  if(openId === _state.taskId){
+  var openId = getOpenTaskId();
+  if(openId && openId === _state.taskId){
     el.textContent = (_state.paused?'Paused: ':'Running: ')+mm+':'+(ss<10?'0':'')+ss;
   } else if(_state.running){
     el.textContent = 'Timer running for another task';
@@ -104,15 +96,15 @@ window.PaceTimer = PaceTimer;
 /* --- Drawer timer buttons --- */
 var btn10 = document.getElementById('dr-timer-10');
 var btn25 = document.getElementById('dr-timer-25');
+/* The drawer's task by ID (two tasks can share a name). */
 function getOpenTaskId(){
-  var drName = document.getElementById('dr-name');
-  if(!drName) return null;
-  var state = window.Pace ? window.Pace.store.get() : null;
-  if(!state) return null;
-  var t = state.tasks.find(function(x){ return x.name===drName.textContent; });
-  return t ? t.id : null;
+  return window._getOpenTaskId ? (window._getOpenTaskId() || null) : null;
 }
 function getOpenTaskName(){
+  var id = getOpenTaskId();
+  var state = (id && window.Pace) ? window.Pace.store.get() : null;
+  var t = state ? state.tasks.find(function(x){ return x.id===id; }) : null;
+  if(t) return t.name;
   var drName = document.getElementById('dr-name');
   return drName ? drName.textContent : '';
 }

@@ -13,6 +13,7 @@
    - SW push/notificationclick handlers live in sw.js (see there).
    - All copy is warm and pressure-free — no streak guilt, no overdue framing. */
 
+import { localDateStr } from './core-dates.js';
 (function(){
 'use strict';
 
@@ -30,7 +31,7 @@ function setReminderTime(hhmm){
   } catch(e){}
 }
 function todayStr(){
-  return new Date().toISOString().slice(0,10);
+  return localDateStr(); // the user's local day, not UTC
 }
 function notifSupported(){
   return typeof Notification !== 'undefined';

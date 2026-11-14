@@ -1,4 +1,5 @@
 import { store } from './core-store.js';
+import { localDateStr, localDayOfISO } from './core-dates.js';
 
 /* ===== HELPERS ===== */
 var CAT = {
@@ -200,9 +201,15 @@ function buildDumpPrompt(text){
    minutesGiven) simply stays on the plate for the new day. We strip any time-pressure
    flags (staleSnooze, topSince, minutesAtTop) so the task arrives fresh without shame.
    Completed tasks (status:'done') are left untouched.
+   A "not today" pause (notTodayUntil, a local YYYY-MM-DD) is cleared once its day
+   has arrived, so the task is simply back on the plate.
    Returns a NEW tasks array — caller must assign it back to state.tasks and call store.save(). */
 function rolloverTasks(state, todayStr){
   return state.tasks.map(function(t){
+    if(t.notTodayUntil && todayStr && t.notTodayUntil <= todayStr){
+      t = Object.assign({}, t);
+      delete t.notTodayUntil;
+    }
     if(t.status !== 'today') return t;
     // Already completed or actively in progress: leave as-is
     if(t.completedAt) return t;
@@ -223,8 +230,9 @@ function getMondayOfWeek(offset){
   return mon;
 }
 
+/* Local YYYY-MM-DD of a Date (same as core-dates localDateStr; kept as a named export). */
 function dateStr(d){
-  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  return localDateStr(d);
 }
 function calcStreak(state){
   var now = new Date();
@@ -232,7 +240,7 @@ function calcStreak(state){
   var d=new Date(now.getFullYear(),now.getMonth(),now.getDate());
   while(true){
     var ds=dateStr(d);
-    var hasDone=state.tasks.some(function(t){return t.status==='done'&&t.completedAt&&t.completedAt.slice(0,10)===ds;});
+    var hasDone=state.tasks.some(function(t){return t.status==='done'&&t.completedAt&&localDayOfISO(t.completedAt)===ds;});
     if(!hasDone) break;
     streak++;
     d.setDate(d.getDate()-1);
