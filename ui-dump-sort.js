@@ -1,5 +1,6 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
-import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr } from './core-logic.js';
+import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
+import { inferWeights } from './core-rank.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -265,64 +266,115 @@ function showSortSheet(items, method){
   document.getElementById('sort-sheet').classList.add('open');
 }
 
+var VALID_CATS = {health:1,selfcare:1,creative:1,work:1,admin:1,home:1,social:1};
+var VALID_ENERGY = {body:1,mind:1,both:1};
+var VALID_CAP = {low:1,med:1,high:1};
+
+/* Model reply items → sort-sheet items. Any weight the model left out or got
+   wrong falls back to inferWeights() on the title, field by field. */
+function mapAIItems(arr){
+  var out = [];
+  (arr||[]).forEach(function(it){
+    try {
+      if(!it || typeof it !== 'object' || Array.isArray(it)) return; // malformed item: drop it, keep the batch
+      var displayName = String(it.title||it.name||'').trim().slice(0,200);
+      var originalText = String(it.source_text||it.name||it.title||'').trim().slice(0,300);
+      if(!displayName) displayName = originalText.slice(0,200);
+      if(!displayName) return;
+      var inferred = inferWeights(displayName) || {};
+      var prio = Math.round(Number(it.priority));
+      if(!(prio>=1 && prio<=5)) prio = (inferred.priority>=1 && inferred.priority<=5) ? inferred.priority : 3;
+      var conf = Number(it.confidence);
+      if(!(conf>=0 && conf<=1)) conf = 1; // missing/invalid confidence → treat as confident (old behavior)
+      var whyVal = (typeof it.why==='string') ? it.why.trim().slice(0,140) : '';
+      out.push({
+        name: displayName,
+        _originalText: originalText,
+        category: VALID_CATS[it.category] ? it.category : guessCategory(displayName),
+        priority: prio,
+        energy: VALID_ENERGY[it.energy] ? it.energy : (VALID_ENERGY[inferred.energy] ? inferred.energy : 'both'),
+        capacity: VALID_CAP[it.capacity] ? it.capacity : (VALID_CAP[inferred.capacity] ? inferred.capacity : 'med'),
+        why: whyVal,
+        _whyFromAI: !!whyVal,
+        _needsCategory: !VALID_CATS[it.category] || conf < 0.6
+      });
+    } catch(itemErr){ /* one bad item never sinks the batch */ }
+  });
+  return out;
+}
+
+// Honest, gentle wording per failure kind (see PaceAI in adapter-ai.js).
+var SORT_FAIL_MSG = {
+  network:  "Couldn't reach the AI — used simple sorting this time",
+  auth:     "That AI key doesn't seem right — check Settings. Used simple sorting for now",
+  busy:     'The AI is busy right now — used simple sorting this time',
+  refusal:  "The AI couldn't sort this one — used simple sorting instead",
+  unusable: "The AI's reply came back garbled — used simple sorting this time",
+  nokey:    'Used simple sorting'
+};
+
+function currentFocusCategory(){
+  var st = store.get();
+  var lastCI = st.checkins && st.checkins.length ? st.checkins[st.checkins.length-1] : null;
+  return (lastCI && lastCI.focusCategory) || null;
+}
+
+// Simple (no-AI) sort. A dump with nothing parseable keeps its text and says so —
+// never an empty "0 things" sheet.
+function showSimpleSort(text, toastMsg){
+  var items = parseDump(text);
+  if(!items.length){
+    showToast(toastMsg
+      ? "The AI couldn't sort that just now, and I couldn't find a task in it myself — your words are still here"
+      : "I couldn't find a task in that — your words are still here. Try adding what you'd like to do?");
+    return false;
+  }
+  if(toastMsg) showToast(toastMsg);
+  showSortSheet(items, 'simple');
+  return true;
+}
+
 function openSortSheet(){
   var text = document.getElementById('dump-textarea').value.trim();
   if(!text){ showToast('Add something to sort first'); return; }
   if(!window.PaceAI || !window.PaceAI.available()){
-    showSortSheet(parseDump(text), 'simple');
+    showSimpleSort(text);
     return;
   }
   var btn = document.getElementById('dump-sort-btn');
   btn.textContent = 'sorting gently…';
   btn.disabled = true;
-  // 4096 max_tokens: per-task objects now echo source_text and carry why/confidence,
+  // 4096 max_tokens: per-task objects echo source_text and carry why/confidence,
   // so worst-case output is ~3× the dump length; 4096 covers a ~1000-token dump.
-  window.PaceAI.claudeCall([{
+  // A reply cut off at the limit is salvaged below rather than discarded.
+  window.PaceAI.request([{
     role:'user',
-    content: buildDumpPrompt(text)
-  }], 4096)
-  .then(function(raw){
-    var json = raw.replace(/```[a-z]*\n?/gi,'').replace(/```/g,'').trim();
-    var arr = JSON.parse(json);
-    if(!Array.isArray(arr) || !arr.length) throw new Error('empty');
-    var VALID_CATS = {health:1,selfcare:1,creative:1,work:1,admin:1,home:1,social:1};
-    var VALID_ENERGY = {body:1,mind:1,both:1};
-    var out = [];
-    arr.forEach(function(it){
-      try {
-        if(!it || typeof it !== 'object' || Array.isArray(it)) return; // malformed item: drop it, keep the batch
-        var displayName = String(it.title||it.name||'').trim().slice(0,200);
-        var originalText = String(it.source_text||it.name||it.title||'').trim().slice(0,300);
-        if(!displayName) displayName = originalText.slice(0,200);
-        if(!displayName) return;
-        var prio = Math.round(Number(it.priority));
-        if(!(prio>=1 && prio<=5)) prio = 3;
-        var conf = Number(it.confidence);
-        if(!(conf>=0 && conf<=1)) conf = 1; // missing/invalid confidence → treat as confident (old behavior)
-        var whyVal = (typeof it.why==='string') ? it.why.trim().slice(0,140) : '';
-        out.push({
-          name: displayName,
-          _originalText: originalText,
-          category: VALID_CATS[it.category] ? it.category : guessCategory(displayName),
-          priority: prio,
-          energy: VALID_ENERGY[it.energy] ? it.energy : 'both',
-          why: whyVal,
-          _whyFromAI: !!whyVal,
-          _needsCategory: conf < 0.6
-        });
-      } catch(itemErr){ /* one bad item never sinks the batch */ }
-    });
-    if(!out.length) throw new Error('empty'); // nothing usable → catch() → simple parser
+    content: buildDumpPrompt(text, currentFocusCategory())
+  }], 4096, {schema: dumpSchema()})
+  .then(function(reply){
+    var got = extractJsonItems(reply.text, ['tasks']);
+    if(!got.found){
+      // A well-formed empty list means "nothing to do in there" — that's an answer, not a failure.
+      if(/\[\s*\]/.test(reply.text) && !reply.truncated){
+        showToast("I didn't find anything to do in that — your words are still here if you want to add more");
+        return;
+      }
+      showSimpleSort(text, SORT_FAIL_MSG.unusable);
+      return;
+    }
+    var out = mapAIItems(got.items);
+    if(!out.length){
+      if(got.items.length){ showSimpleSort(text, SORT_FAIL_MSG.unusable); return; }
+      showToast("I didn't find anything to do in that — your words are still here if you want to add more");
+      return;
+    }
     showSortSheet(out, 'ai');
+    if(got.truncated || reply.truncated) showToast('That was a long one — I may have missed the very end, so check the list');
   })
   .catch(function(e){
-    var msg = e && e.message;
-    if(msg && (msg.indexOf('key')+msg.indexOf('401'))>-2){
-      showToast(msg);
-    } else {
-      showToast("Couldn't reach the AI — using simple sorting instead");
-    }
-    showSortSheet(parseDump(text), 'simple');
+    var kind = e && e.kind;
+    var msg = kind === 'quota' ? e.message : (SORT_FAIL_MSG[kind] || SORT_FAIL_MSG.unusable);
+    showSimpleSort(text, msg);
   })
   .finally(function(){
     btn.innerHTML = 'Sort into canvas <span style="font-size:17px">→</span>';
@@ -349,22 +401,40 @@ document.getElementById('ss-back-btn').addEventListener('click', function(){
   document.getElementById('ss-step-1').classList.remove('hidden');
 });
 
-function confirmSortItems(){
-  _sortItems.forEach(function(item){
-    var whyVal = (item.why && String(item.why).trim()) ? String(item.why).trim().slice(0,140) : (item._originalText && item._originalText !== item.name ? item._originalText : '');
-    store.addTask({id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category,priority:item.priority,energy:item.energy||'both',capacity:'med',types:[],why:whyVal,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null});
-    store.logEvent('task_added', {source:'dump', energy:item.energy||'both', capacity:'med', category:item.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
-  });
-  document.getElementById('dump-textarea').value = '';
-  var sub = document.getElementById('ss-done-sub');
-  if(sub) sub.textContent = 'Added '+_sortItems.length+' task'+(_sortItems.length!==1?'s':'')+'. The biggest tile is what you said most loudly.';
-  document.getElementById('ss-step-1').classList.add('hidden');
+/* Confirm lives in ONE place: the merge-aware handler on ss-confirm-btn /
+   ss-save-btn in ui-weekly-merge.js. These two helpers are what it uses. */
+
+// A "you decide" task is never saved with a silent guess: if any is still
+// unchosen, show step 1, open the first picker and ask gently. Returns false.
+function sortReadyToConfirm(){
+  var pending = _sortItems.filter(function(it){ return it._needsCategory; });
+  if(!pending.length) return true;
   document.getElementById('ss-step-2').classList.add('hidden');
-  document.getElementById('ss-step-3').classList.remove('hidden');
+  document.getElementById('ss-step-1').classList.remove('hidden');
+  var firstPick = document.querySelector('#ss-list-1 .ss-catpick');
+  var firstBtn = document.querySelector('#ss-list-1 .ss-cat-choose');
+  if(firstPick && firstPick.classList.contains('hidden')){
+    firstPick.classList.remove('hidden');
+    if(firstBtn) firstBtn.setAttribute('aria-expanded','true');
+  }
+  if(firstBtn) firstBtn.focus();
+  showToast(pending.length === 1
+    ? 'One task needs a home first — tap “you decide” to pick where it fits'
+    : pending.length + ' tasks need a home first — tap “you decide” to pick where they fit');
+  return false;
 }
 
-document.getElementById('ss-confirm-btn').addEventListener('click', confirmSortItems);
-document.getElementById('ss-save-btn').addEventListener('click', confirmSortItems);
+// Sort-sheet item → full task object (shared task shape).
+function sortItemToTask(item){
+  var whyVal = (item.why && String(item.why).trim()) ? String(item.why).trim().slice(0,140) : '';
+  return {id:Math.random().toString(36).slice(2,10), name:item.name, category:VALID_CATS[item.category] ? item.category : 'admin',
+    priority:(item.priority>=1 && item.priority<=5) ? item.priority : 3,
+    energy:VALID_ENERGY[item.energy] ? item.energy : 'both',
+    capacity:VALID_CAP[item.capacity] ? item.capacity : 'med',
+    types:[], why:whyVal, notes:[], emotion:null, status:'today', createdAt:new Date().toISOString(), completedAt:null};
+}
+window._paceSortSheet = { readyToConfirm: sortReadyToConfirm, toTask: sortItemToTask };
+
 document.getElementById('ss-go-today').addEventListener('click', function(){
   closeSortSheet();
   renderToday();
