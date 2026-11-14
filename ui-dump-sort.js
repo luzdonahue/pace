@@ -372,6 +372,7 @@ document.getElementById('ss-go-today').addEventListener('click', function(){
 });
 
 /* ===== INIT ===== */
+import { localDateStr } from './core-dates.js'; // a Pace "day" is the user's LOCAL day
 var _persistToastShown = false;
 storageAdapter.onPersistError(function(){
   if(_persistToastShown) return;
@@ -399,20 +400,27 @@ function requestPersistentStorage(){
 }
 
 var _booted = false;
-function bootApp(){
-  store.load(); // authoritative load — picks up anything init() restored from IndexedDB
-  var state = store.get();
-  var today = new Date().toISOString().slice(0,10);
 
-  // 3.1 Day rollover — runs ONCE per calendar day, guarded by lastActiveDate.
-  // Pure rolloverTasks() re-parks untouched status:'today' tasks without shame flags.
-  if(state.onboarded && state.lastActiveDate && state.lastActiveDate !== today){
+/* 3.1 Day rollover — runs ONCE per local calendar day, guarded by lastActiveDate.
+   Pure rolloverTasks() re-parks untouched status:'today' tasks without shame flags
+   and ends "not today" pauses whose day has come. Returns true on a new day. */
+function rollDay(state, today){
+  var isNewDay = state.lastActiveDate !== today;
+  if(state.onboarded && state.lastActiveDate && isNewDay){
     state.tasks = rolloverTasks(state, today);
   }
   // Always update lastActiveDate so subsequent same-day boots skip rollover.
   state.lastActiveDate = today;
   store.save();
   store.logEvent('day_opened', {}); // item 4
+  return isNewDay;
+}
+
+function bootApp(){
+  store.load(); // authoritative load — picks up anything init() restored from IndexedDB
+  var state = store.get();
+  var today = localDateStr();
+  rollDay(state, today);
 
   renderToday();
   applyCheckinGreeting();
@@ -431,6 +439,49 @@ function bootApp(){
 }
 function bootOnce(){ if(_booted) return; _booted = true; bootApp(); }
 
+/* ===== NEW DAY ON RESUME =====
+   An installed app is usually resumed from the background, not cold-booted, so
+   bootApp's day check alone would leave yesterday's screen up all morning.
+   Re-check when the page becomes visible, is restored from the back/forward
+   cache, regains focus, and once a minute while visible (covers an app left
+   open past midnight). Never interrupts: if the person is mid-task (text in the
+   dump box, a drawer or sheet open, a field being typed in), the change waits
+   and is retried until it is safe. */
+function _isOpen(id){ var el = document.getElementById(id); return !!(el && el.classList.contains('open')); }
+function _isShown(id){ var el = document.getElementById(id); return !!(el && el.style.display && el.style.display !== 'none'); }
+function safeToInterrupt(){
+  var active = document.querySelector('[data-screen].active');
+  var screen = active ? active.dataset.screen : '';
+  if(/^onboarding/.test(screen)) return false;
+  var ta = document.getElementById('dump-textarea');
+  if(screen === 'dump' && ta && ta.value.trim()) return false;           // unsaved dump text
+  if(_openTaskId || _isOpen('drawer') || _isOpen('sort-sheet') || _isOpen('breakdown')) return false;
+  if(_isShown('merge-modal')) return false;
+  var fe = document.activeElement;
+  if(fe && (fe.tagName === 'TEXTAREA' || (fe.tagName === 'INPUT' && /^(text|search|)$/i.test(fe.type||''))) && fe.value && fe.value.trim()) return false;
+  return true;
+}
+var _dayCheckPending = false;
+function checkNewDay(){
+  if(!_booted) return;
+  if(typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  var state = store.get();
+  if(!state || !state.onboarded) return;
+  var today = localDateStr();
+  if(state.lastActiveDate === today){ _dayCheckPending = false; return; }
+  if(!safeToInterrupt()){ _dayCheckPending = true; return; }   // try again on the next check
+  _dayCheckPending = false;
+  rollDay(state, today);
+  renderToday();
+  applyCheckinGreeting();
+  // same gate as a cold boot: a new day asks for a check-in unless one exists
+  if(state.lastCheckinDate !== today) showScreen('checkin');
+}
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') checkNewDay(); });
+window.addEventListener('pageshow', function(){ checkNewDay(); });
+window.addEventListener('focus', function(){ checkNewDay(); });
+setInterval(checkNewDay, 60000);
+
 storageAdapter.init().then(function(){
   if(!_booted){ bootOnce(); return; }
   // The safety timeout below booted first (IDB was slow). If init since
@@ -447,4 +498,4 @@ window.closeDrawer = closeDrawer;   // SEAM (added in split): consumed by ui-she
 window.checkStaleTop = checkStaleTop; // SEAM (added in split): consumed by ui-today.js renderToday
 window.timeOfDay = timeOfDay;
 window._getOpenTaskId = function(){ return _openTaskId; };
-window.Pace = { store: store, showScreen: showScreen, renderToday: renderToday, openDrawer: openDrawer, showToast: showToast, timeOfDay: timeOfDay, applyCheckinGreeting: applyCheckinGreeting, _loadSampleData: loadSampleData, escHtml: escHtml, sanitizeState: sanitizeState };
+window.Pace = { checkNewDay: checkNewDay, store: store, showScreen: showScreen, renderToday: renderToday, openDrawer: openDrawer, showToast: showToast, timeOfDay: timeOfDay, applyCheckinGreeting: applyCheckinGreeting, _loadSampleData: loadSampleData, escHtml: escHtml, sanitizeState: sanitizeState };

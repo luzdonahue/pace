@@ -502,14 +502,10 @@ document.getElementById('dr-not-today').addEventListener('click', function(){
   var tasks = state.tasks;
   var idx = tasks.findIndex(function(t){return t.id===_openTaskId;});
   if(idx>-1){
-    var task = tasks[idx]; // ref before splice for logging
+    var task = tasks[idx];
     store.logEvent('task_not_today', {energy:task.energy||null, capacity:task.capacity||null, category:task.category||null, types:task.types||[], checkinLevel:store._checkinLevel()}); // item 4
-    tasks.splice(idx,1);
-    // Punt tracking (Feature 1a)
-    task.puntCount = (task.puntCount||0) + 1;
-    task.puntLog = (task.puntLog||[]).concat([new Date().toISOString()]);
-    tasks.push(task);
-    store.save();
+    // Hide until tomorrow (local day) + punt tracking (Feature 1a); see store.markNotToday
+    store.markNotToday(task.id);
   }
   closeDrawer();
   renderToday();
@@ -559,14 +555,10 @@ document.getElementById('resp-not-today').addEventListener('click', function(){
     var tasks = state.tasks;
     var idx = tasks.findIndex(function(t){return t.id===_openTaskId;});
     if(idx>-1){
-      var task=tasks[idx]; // ref before splice for logging
+      var task=tasks[idx];
       store.logEvent('task_not_today', {energy:task.energy||null, capacity:task.capacity||null, category:task.category||null, types:task.types||[], checkinLevel:store._checkinLevel()}); // item 4
-      tasks.splice(idx,1);
-      // Punt tracking (Feature 1b)
-      task.puntCount = (task.puntCount||0) + 1;
-      task.puntLog = (task.puntLog||[]).concat([new Date().toISOString()]);
-      tasks.push(task);
-      store.save();
+      // Hide until tomorrow (local day) + punt tracking (Feature 1b); see store.markNotToday
+      store.markNotToday(task.id);
     }
   }
   closeDrawer();

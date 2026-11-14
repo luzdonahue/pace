@@ -1,4 +1,5 @@
 /* ===== PHASE 2 — SETTINGS / CATEGORIES SCREEN ===== */
+import { localDateStr } from './core-dates.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -349,7 +350,7 @@ if(exportBtn){
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
-    a.download = 'pace-backup-' + new Date().toISOString().slice(0,10) + '.json';
+    a.download = 'pace-backup-' + localDateStr() + '.json';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -365,9 +366,9 @@ if(sampleBtn){
     var added = window.Pace._loadSampleData ? window.Pace._loadSampleData() : 0;
     if(added > 0){
       window.Pace.renderToday();
-      setDataMsg('Sample tasks added — have a look at your Today view.');
+      setDataMsg('Sample tasks and goals added — have a look around.');
     } else {
-      setDataMsg('Sample tasks are already loaded.');
+      setDataMsg('Sample data is already loaded.');
     }
   });
 }
