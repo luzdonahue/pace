@@ -1,9 +1,10 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v23'; // cleanup pass: photo task extraction + ask-when-unsure, breakdown granularity, merge-cancel keeps text, toast escaping, timer perf; bumped from v22
+var CACHE = 'pace-v24'; // v24: goblin-style parsing, energy-fit ranking, voice fixes, local dates
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',
-  './core-store.js', './core-logic.js',
+  './core-store.js', './core-logic.js', './core-dates.js', './core-rank.js',
+  './whisper-worker.js',
   './adapter-ai.js', './adapter-platform.js',
   './ui-shell.js', './ui-today.js', './ui-checkin.js', './ui-dump-sort.js',
   './ui-sort-screen.js', './ui-someday-goals.js', './ui-settings.js', './ui-weekly-merge.js',
