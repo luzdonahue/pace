@@ -211,8 +211,25 @@ var DUMP_LEADINS = [
   /^remember(?:ing)? to\b\s*/i,
   /^make sure (?:that )?(?:i |to )\s*/i,
   /^(?:really |also |still )*(?:need|have) to\b\s*/i,
-  /^(?:should|must|maybe|probably|please|definitely|just)\b\s*/i
+  /^(?:should|must|maybe|probably|please|definitely|just)\b\s*/i,
+  /^(?:at some point|some ?day|one day|eventually|sometime|whenever)\b[,\s]*/i
 ];
+// Hedges said just before a new action belong to that action ("…it's a disaster and
+// maybe at some point look into an app"): moved to the front of the next piece.
+var HEDGE_TAIL = ['at some point','some day','someday','one day','eventually','sometime','maybe','probably','perhaps','possibly','and','then','also','so','plus'].map(function(h){ return h.split(' '); });
+function _moveHedges(cur){
+  var moved = [], hit = true;
+  while(hit && cur.length > 1){
+    hit = false;
+    for(var h=0;h<HEDGE_TAIL.length;h++){
+      var hw = HEDGE_TAIL[h], n = hw.length;
+      if(cur.length - n < 1) continue;
+      var tail = cur.slice(-n).map(_bare);
+      if(tail.join(' ') === hw.join(' ')){ moved = cur.splice(cur.length - n, n).concat(moved); hit = true; break; }
+    }
+  }
+  return moved;
+}
 // Action verbs that start a task. STRONG ones may start a new task anywhere in
 // unpunctuated speech; WEAK ones are too often nouns ("tax return", "water bottle")
 // so they only start a task right after a connector ("…then water the plants").
@@ -226,7 +243,8 @@ var CONNECTORS = ('then and also plus oh um umm uh erm so okay ok next afterward
 var BLOCK_PREV = ('the a an my your his her our their its this that these those some any no every each to for of about with on in at from by into onto '+
   "i i'll i'd i'm you we they he she it will would can could should must might may not don't didn't won't can't never "+
   "what when where how why who which if whether me him them us someone somebody everyone mum mom dad gonna wanna gotta let lets let's "+
-  'please just need needs have has want got remember forget sure try trying going help helps or').split(' ');
+  'please just need needs have has want got remember forget sure try trying going help helps or '+
+  'deep quick quickly spring big proper').split(' ');   // "deep clean", "quick call": one action
 var TIME_LEAD = /^(?:tomorrow|today|tonight|later|after|before|on|this|next|in the|if|when|once|by|first|at)\b/i;
 var FEELING = /^(?:i'?m|i am|i feel|i'?ve been|feeling|ugh+|honestly|it'?s been|this week|today (?:is|was|has)|so tired|stressed|overwhelmed|i hate|worried|tired|exhausted)\b/i;
 var BECAUSE = /\b(?:because|cause|'cause|cuz|coz|so that)\b/i;
@@ -283,7 +301,7 @@ function _splitOnVerbs(s){
     if(!split && /^(?:i'?m|i'?ve|ugh+|honestly)$/.test(w) && BLOCK_PREV.indexOf(prev) < 0){
       split = cur.filter(function(x){ return CONNECTORS.indexOf(_bare(x)) < 0; }).length >= 2;
     }
-    if(split){ parts.push(cur.join(' ')); cur = []; }
+    if(split){ var carried = _moveHedges(cur); parts.push(cur.join(' ')); cur = carried; }
     cur.push(words[i]);
   }
   parts.push(cur.join(' '));
@@ -322,8 +340,8 @@ function parseDump(text){
     if(!w) return;
     if(tasks.length) addWhy(tasks[tasks.length-1], w); else pendingWhy.push(w);
   }
-  function push(name, w){
-    var t = {name:_cap(name), why:''};
+  function push(name, w, src){
+    var t = {name:_cap(name), why:'', src:src || ''};
     pendingWhy.forEach(function(p){ addWhy(t, p); }); pendingWhy = [];
     if(w) addWhy(t, w);
     tasks.push(t);
@@ -343,7 +361,9 @@ function parseDump(text){
       var pieces = [];
       splitOnStarters(seg).forEach(function(p){ pieces = pieces.concat(_splitOnVerbs(p)); });
       var carry = '';   // a short time/condition lead ("tomorrow", "after work") for the next piece
+      var carrySrc = '';
       pieces.forEach(function(p, idx){
+        var said = p;   // everything said for this task, lead-ins and reasons included
         var whyPart = '';
         var bm = BECAUSE.exec(p);
         if(bm){ whyPart = p.slice(bm.index + bm[0].length); p = p.slice(0, bm.index); }
@@ -362,10 +382,11 @@ function parseDump(text){
         // ("tomorrow I need to call mum") rides along with the next task.
         if(!lead.starter && !_hasVerb(name) && TIME_LEAD.test(name) && idx < pieces.length-1 && name.split(/\s+/).length <= 4){
           carry = carry ? carry + ' ' + name : name;
+          carrySrc += ' ' + said;
           return;
         }
-        if(carry){ name = name + ' ' + carry.toLowerCase(); carry = ''; }
-        push(name, whyPart ? _restoreDots(cleanDumpPart(whyPart)) : '');
+        if(carry){ name = name + ' ' + carry.toLowerCase(); carry = ''; said = carrySrc + ' ' + said; carrySrc = ''; }
+        push(name, whyPart ? _restoreDots(cleanDumpPart(whyPart)) : '', _restoreDots(said));
       });
       if(carry && tasks.length){ tasks[tasks.length-1].name += ' ' + carry.toLowerCase(); }
     });
@@ -373,10 +394,15 @@ function parseDump(text){
 
   return tasks.map(function(t){
     var w = inferWeights(t.name) || {};
+    // How loudly it was said lives in the words around the name ("I really need to…",
+    // "…because it's due Friday", "maybe at some point…"), so priority reads all of it;
+    // energy and effort come from the action itself.
+    var said = inferWeights(t.src ? t.src + ' ' + t.name : t.name) || {};
+    var prio = said.priority !== 3 ? said.priority : w.priority;
     return {
       name: t.name.slice(0,200),
       category: guessCategory(t.name),
-      priority: (w.priority>=1 && w.priority<=5) ? w.priority : 3,
+      priority: (prio>=1 && prio<=5) ? prio : 3,
       energy: ({body:1,mind:1,both:1})[w.energy] ? w.energy : 'both',
       capacity: ({low:1,med:1,high:1})[w.capacity] ? w.capacity : 'med',
       why: (t.why||'').slice(0,140)
