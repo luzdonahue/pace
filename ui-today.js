@@ -1,7 +1,7 @@
 import { store } from './core-store.js';
 import { catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfDay, buildBreakdownPrompt, extractJsonItems, BREAKDOWN_SCHEMA } from './core-logic.js';
 import { showToast } from './ui-shell.js';
-import { rankTasks, buildRankCtx, rankNote, nudgeBetween } from './core-rank.js';
+import { rankTasks, buildRankCtx, rankNote, nudgeBetween, inferWeights } from './core-rank.js';
 import { localDateStr } from './core-dates.js';
 
 /* ===== TODAY RENDER ===== */
@@ -628,10 +628,10 @@ var _bdSteps = 3;        // granularity: 3 gentle steps or 5 smaller ones
 var _bdManualSteps = null; // the user's own pill choice (wins over the day's default)
 var _bdAiSeq = 0;        // request token — a stale AI reply must never clobber newer fields
 
-// Today's capacity level from the latest check-in ('low'|'med'|'high'|null).
+// Today's capacity level from today's check-in ('low'|'med'|'high'|null). Yesterday's
+// check-in does not count, the same rule the ranking uses (before checking in: no default).
 function bdDayCapacity(){
-  var st = store.get();
-  var ci = st.checkins && st.checkins.length ? st.checkins[st.checkins.length-1] : null;
+  var ci = rankCtx().checkin;
   if(!ci) return null;
   if(ci.capacity === 'low' || ci.capacity === 'med' || ci.capacity === 'high') return ci.capacity;
   try { return calcCapacity(ci).level; } catch(e){ return null; }
@@ -804,7 +804,10 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
     var v = inp.value.trim();
     if(!v) return;
     var en = inp.dataset.energy, cap = inp.dataset.capacity;
-    steps.push({ title: v.slice(0,200), energy: (en==='body'||en==='mind'||en==='both') ? en : 'both', capacity: (cap==='low'||cap==='med'||cap==='high') ? cap : 'low' });
+    // A step typed by hand: its own words decide body/mind when they say; otherwise it
+    // is the same kind of work as the task it came from.
+    if(!(en==='body'||en==='mind'||en==='both')){ var iw = inferWeights(v).energy; en = (iw==='body'||iw==='mind') ? iw : null; }
+    steps.push({ title: v.slice(0,200), energy: en || '', capacity: (cap==='low'||cap==='med'||cap==='high') ? cap : 'low' });
   });
   if(steps.length < 1) return;
   var today = localDateStr();
@@ -813,8 +816,9 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
   // Steps take the parent's place in the ranking: they carry its timestamp, one ms
   // apart in step order, so equal-weight steps show in the order they are done.
   var bornAt = Date.parse(parent.createdAt); if(!isFinite(bornAt)) bornAt = Date.now();
+  var parentEnergy = (parent.energy==='body'||parent.energy==='mind'||parent.energy==='both') ? parent.energy : 'both';
   var children = steps.map(function(s, si){
-    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date(bornAt + si).toISOString(),completedAt:null};
+    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy||parentEnergy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date(bornAt + si).toISOString(),completedAt:null};
   });
   // Atomic swap: one in-memory splice, ONE save (write-through). The parent
   // and its steps can never be persisted together.

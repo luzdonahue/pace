@@ -563,10 +563,12 @@ var SORT_FAIL_MSG = {
   nokey:    'Used simple sorting'
 };
 
+// Today's focus only: yesterday's check-in is not "today's focus" (same rule as the ranking).
 function currentFocusCategory(){
-  var st = store.get();
-  var lastCI = st.checkins && st.checkins.length ? st.checkins[st.checkins.length-1] : null;
-  return (lastCI && lastCI.focusCategory) || null;
+  var st = store.get(), today = localDateStr();
+  var cis = st.checkins || [];
+  for(var i = cis.length-1; i >= 0; i--){ if(cis[i] && cis[i].date === today) return cis[i].focusCategory || null; }
+  return null;
 }
 
 // Simple (no-AI) sort. A dump with nothing parseable keeps its text and says so —
