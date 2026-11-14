@@ -1,5 +1,5 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v24'; // v24: goblin-style parsing, energy-fit ranking, voice fixes, local dates
+var CACHE = 'pace-v25'; // v25: asset list changed after v24 (apple-touch-icon), Google Fonts cached again, review fixes
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',
@@ -48,13 +48,19 @@ self.addEventListener('notificationclick', function(e){
   );
 });
 
+/* The two Google Fonts hosts: the stylesheet and the font files it points to are
+   small and change rarely, so they are cached like the app's own files and the
+   app keeps its look offline (as releases up to v23 did). */
+var FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
 self.addEventListener('fetch', function(e){
   if(e.request.method !== 'GET') return;
-  // Only the app's own files are cached here. Everything cross-origin goes straight
-  // to the network: API calls, fonts, and the voice library + model files, which
-  // the voice library already keeps in its own cache (caching them here too would
-  // store tens of MB twice).
-  if(new URL(e.request.url).origin !== self.location.origin) return;
+  // Only the app's own files and the fonts are cached here. Everything else
+  // cross-origin goes straight to the network: API calls, and the voice library +
+  // model files, which the voice library already keeps in its own cache (caching
+  // them here too would store tens of MB twice).
+  var u = new URL(e.request.url);
+  if(u.origin !== self.location.origin && !(u.protocol === 'https:' && FONT_HOSTS.indexOf(u.hostname) > -1)) return;
   e.respondWith(
     caches.match(e.request).then(function(hit){
       var net = fetch(e.request).then(function(res){

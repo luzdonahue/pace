@@ -5,16 +5,23 @@ compatibility_date = "2025-06-01"
 
 [vars]
 # Exact origin(s) the app is served from, comma-separated, no trailing slash.
+# (This only stops other web pages using the proxy from a browser — see README.)
 ALLOWED_ORIGINS = "https://REPLACE-WITH-YOUR-PACE-ORIGIN"
-# AI calls per device per (UTC) day, and for the whole app per day (protects your bill).
+# AI calls per (UTC) day: per device (fair sharing), per IP address (the real per-person
+# limit), and for the whole app (protects your bill).
 DAILY_LIMIT = "40"
+IP_DAILY_LIMIT = "120"
 GLOBAL_DAILY_LIMIT = "2000"
 # Same model the app uses with a pasted key. Change only if you mean to.
 MODEL = "claude-haiku-4-5-20251001"
 
-# Rate-limit counters. Create with:  npx wrangler kv namespace create PACE_RL
-[[kv_namespaces]]
-binding = "PACE_RL"
-id = "REPLACE-WITH-THE-ID-WRANGLER-PRINTS"
+# Daily counters live in one Durable Object (atomic: parallel requests cannot overrun them).
+[[durable_objects.bindings]]
+name = "PACE_LIMITER"
+class_name = "PaceLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PaceLimiter"]
 
 # The Anthropic key is NOT here. Set it as a secret:  npx wrangler secret put ANTHROPIC_API_KEY

@@ -3,7 +3,8 @@ import './setup.mjs';
 import { test, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { store, sanitizeState, healTask, migrateLegacyDays, addDaysLocal, loadSampleData, DEFAULT_STATE, SAMPLE_GOALS } = await import('../../core-store.js');
+const { store, storageAdapter, sanitizeState, healTask, migrateLegacyDays, addDaysLocal, loadSampleData, DEFAULT_STATE, SAMPLE_GOALS } = await import('../../core-store.js');
+await storageAdapter.init(); // as the app does at boot: nothing is persisted before init settles (no IndexedDB in Node)
 const { rolloverTasks, calcStreak, dateStr, getMondayOfWeek } = await import('../../core-logic.js');
 const { localDateStr, localDayOfISO } = await import('../../core-dates.js');
 const { isOnPlate, rankTasks } = await import('../../core-rank.js');

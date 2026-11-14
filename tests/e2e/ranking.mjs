@@ -105,11 +105,29 @@ try {
   eq(await listBands(page), 'F|DBA|CE||', 'manual order survives a reload');
   eq(await sortQueue(page), 'FDBACE', 'sort queue honours the manual order');
   await page.evaluate(() => window.Pace.showScreen('today'));
+  await page.click('#today-view-toggle'); // mosaic
+  eq(await mosaicOrder(page), 'FDBACE', 'mosaic shows the same manual order');
+  check(!('nudge' in await stored(page, 'D')), 'a manual move saves no score nudge');
+  eq((await stored(page, 'D')).rankDay, today, 'the manual order is dated today');
+  // a priority change from the drawer ends the manual order for that task
+  await page.click('#today-tiles [data-task-id="D"], #today-backlog-tiles [data-task-id="D"]');
+  await page.click('#drawer .prio-seg[data-p="3"]');
+  await page.click('#dr-close');
+  const d = await stored(page, 'D');
+  check(d.priority === 3 && !('rank' in d) && !('rankDay' in d), 'drawer priority change clears rank and rankDay');
+  // the next day, yesterday's manual order no longer counts: all three screens agree on the score order
+  await page.evaluate(y => { const s = window.Pace.store.get(); s.tasks.forEach(t => { if (t.rankDay) t.rankDay = y; }); window.Pace.store.save(); window.renderToday(); }, yesterday);
+  const fresh = await mosaicOrder(page);
+  await page.click('#today-view-toggle');
+  eq((await listBands(page)).replace(/\|/g, ''), fresh, 'list = mosaic after rollover');
+  eq(await sortQueue(page), fresh, 'sort queue = mosaic after rollover');
+  await page.evaluate(() => window.Pace.showScreen('today'));
+  // (manual orders are now yesterday's, so the category order below decides again)
 
   console.log('== category order change re-renders when Today comes back');
   await page.click('#today-view-toggle'); // mosaic
   const before = await mosaicOrder(page);
-  await page.evaluate(() => { const s = window.Pace.store.get(); s.categories = ['social','work','home','health','selfcare','creative','admin']; window.Pace.store.save(); window.Pace.showScreen('categories'); });
+  await page.evaluate(() => { const s = window.Pace.store.get(); s.categories = ['social','home','health','selfcare','creative','admin','work']; window.Pace.store.save(); window.Pace.showScreen('categories'); });
   eq(await mosaicOrder(page), before, 'no change while away');
   await page.evaluate(() => window.Pace.showScreen('today'));
   check(await mosaicOrder(page) !== before, 'order updated on return to Today (' + before + ' -> ' + await mosaicOrder(page) + ')');
@@ -130,7 +148,8 @@ try {
   await b.page.evaluate(() => window.Pace.showScreen('today'));
   eq(await mosaicOrder(b.page), 'MLN', 'priority + category order only (yesterday ignored)');
   const sz2 = await b.page.evaluate(() => [...document.querySelectorAll('#today-tiles .tile')].map(e => [...e.classList].find(c => c.startsWith('s-'))).join(' '));
-  eq(sz2, 's-lg s-lg', 'first tile keeps its own size (p2 = s-lg)');
+  // no check-in today: the medium default tile count (3), not yesterday's low-day 2
+  eq(sz2, 's-lg s-lg s-sm', 'first tile keeps its own size (p2 = s-lg); medium default count before checking in');
   check(!(await b.page.isVisible('#strip-rank-note')), 'no strip line without a check-in today');
   check(b.errors.length === 0, 'no page errors' + (b.errors.length ? ': ' + b.errors.join(' | ') : ''));
   await b.ctx.close();

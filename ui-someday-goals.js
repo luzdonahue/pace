@@ -219,15 +219,16 @@ function renderGoals(){
       var w = inferWeights(nt.name); // goal's own priority wins; energy/effort come from the words
       var newTask = {id:Math.random().toString(36).slice(2,10),name:nt.name,category:nt.category||'creative',priority:nt.priority||w.priority,energy:w.energy,capacity:w.capacity,types:[],why:goal.why,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
       if(window._addTaskWithMerge){
-        window._addTaskWithMerge(newTask, function(){
+        window._addTaskWithMerge(newTask, function(choice){
           window.Pace.renderToday();
-          showToast('Added to today — p'+newTask.priority);
+          // a merge says so itself; a cancel adds nothing
+          if(choice !== 'merge' && choice !== 'cancel') showToast('Added to today — there when you want it');
         });
       } else {
         store.addTask(newTask);
         window.Pace.store.logEvent('task_added', {source:'manual', energy:newTask.energy||'both', capacity:newTask.capacity||'med', category:newTask.category||'admin', types:newTask.types||[], checkinLevel:window.Pace.store._checkinLevel()}); // item 4
         window.Pace.renderToday();
-        showToast('Added to today — p'+newTask.priority);
+        showToast('Added to today — there when you want it');
       }
     });
     list.appendChild(card);

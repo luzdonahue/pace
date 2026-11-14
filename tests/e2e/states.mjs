@@ -94,8 +94,7 @@ const scenarios = {
     // Old app: checked in at 17:30 LA on the 14th → stored as UTC date 2026-11-15
     const state = makeState({tasks:[makeTask('x')], lastCheckinDate:'2026-11-15', lastActiveDate:'2026-11-15',
       checkins:[{date:'2026-11-15', energy:6, pain:3, focus:5, mood:7, capacity:'med'}],
-      events:[{t:'2026-11-15T01:30:00.000Z', type:'checkin', level:'med', energy:6, focus:5, pain:3, mood:7}]});
-    delete state.dayConvention;
+      events:[{t:'2026-11-15T01:30:00.000Z', type:'checkin', level:'med', energy:6, focus:5, pain:3, mood:7}]}, {legacy:true});
     const { ctx, page, errors } = await open(browser, url, {state, tz:LA, time:'2026-11-14T20:00:00-08:00'});
     eq(await activeScreen(page), 'today', 'not asked to check in twice on upgrade day');
     const s = await S(page);

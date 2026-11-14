@@ -1,4 +1,5 @@
 /* ===== PACE AI HELPER ===== */
+import { classifyAIError } from './core-logic.js';
 (function(){
 'use strict';
 
@@ -35,6 +36,10 @@ window._paceProxyActive = function(){ return !!proxyUrl(); };
      'network'  fetch itself failed (offline, blocked)
      'auth'     the pasted key was rejected (401/403)
      'quota'    the managed proxy's daily allowance is used up
+     'permission' the key (or this copy of the app, via the proxy) isn't allowed (403)
+     'billing'  the AI account behind the key is out of credit
+     'toolong'  the request was more than the AI takes in one go
+     'rejected' the API turned the request down for another reason (a 400 we don't expect)
      'busy'     rate limited / overloaded / server error, still failing after one retry
      'refusal'  the model declined (stop_reason "refusal")
      'unusable' a reply arrived but had no text we can use
@@ -43,6 +48,10 @@ var AI_MSG = {
   nokey:    'AI is off — add a key in Settings',
   network:  "Couldn't reach the AI — check your connection",
   auth:     "That key doesn't seem right — check Settings",
+  permission: "That key isn't allowed to do this — check its permissions, or try another key in Settings",
+  billing:  "The AI account behind this key is out of credit — simple sorting still works",
+  toolong:  "That's more than the AI can take in one go — try it in smaller pieces",
+  rejected: "The AI service turned that request down — simple sorting still works",
   quota:    "You've used today's AI sorting — it resets tomorrow. Simple sorting still works.",
   busy:     'The AI is busy right now — try again in a little while',
   refusal:  "The AI couldn't help with that one",
@@ -54,6 +63,17 @@ function aiError(kind, msg){
   return e;
 }
 function retryable(status){ return status === 429 || status === 529 || status >= 500; }
+/* Read an error reply's body (it may be empty or not JSON) and map it to a kind. */
+async function errorFromResponse(resp, proxied){
+  var body = null;
+  try { body = await resp.json(); } catch(e){}
+  var c = classifyAIError(resp.status, body);
+  var e = aiError(c.kind === 'schema' ? 'rejected' : c.kind,
+    (proxied && c.kind === 'permission') ? "This copy of Pace isn't allowed to use the shared AI — simple sorting still works" : undefined);
+  e._retry = c.retry;
+  e._schema = c.kind === 'schema';
+  return e;
+}
 function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 // Short pause before the single retry; tests may shorten it.
 function retryDelay(){ return (typeof window.__paceAIRetryMs === 'number') ? window.__paceAIRetryMs : 1200; }
@@ -130,11 +150,7 @@ window.PaceAI = {
       try { info = await resp.json(); } catch(e){}
       throw aiError('quota', (info && info.message) ? info.message : AI_MSG.quota);
     }
-    if(!resp.ok){
-      var be = aiError(resp.status >= 500 ? 'busy' : 'unusable');
-      be._retry = resp.status >= 500;
-      throw be;
-    }
+    if(!resp.ok) throw await errorFromResponse(resp, true);
     var data;
     try { data = await resp.json(); } catch(e){ throw aiError('unusable'); }
     if(typeof data.remaining_today === 'number') this._remainingToday = data.remaining_today;
@@ -167,16 +183,16 @@ window.PaceAI = {
     } catch(e) {
       throw aiError('network');
     }
-    if(resp.status === 401 || resp.status === 403) throw aiError('auth');
-    // If the API ever rejects the schema request (400), stop asking for it on this
-    // device and retry once as plain text; tolerant extraction covers the rest.
-    if(resp.status === 400 && useSchema){
-      this._schemaRejected = true;
-      return this._byokCall(messages, maxTokens, opts);
-    }
     if(!resp.ok){
-      var be = aiError(retryable(resp.status) ? 'busy' : 'unusable');
-      be._retry = retryable(resp.status);
+      var be = await errorFromResponse(resp, false);
+      // Only when the API rejects the schema request itself (an error about
+      // output_config / the JSON schema): stop asking for it on this device and
+      // retry once as plain text; tolerant extraction covers the rest. Any other
+      // 400 (credit, size, a bad request) is reported as what it is.
+      if(be._schema && useSchema){
+        this._schemaRejected = true;
+        return this._byokCall(messages, maxTokens, opts);
+      }
       throw be;
     }
     var data;

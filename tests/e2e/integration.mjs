@@ -244,19 +244,25 @@ sections.aifail = async (browser, url) => {
     { name: 'cut off at max_tokens', reply: () => ({ text: JSON_OK.slice(0, JSON_OK.lastIndexOf('{"title"') + 30), stop_reason: 'max_tokens' }), sheet: 'ai', toast: /long one/ },
     { name: 'refusal', reply: () => ({ text: '', stop_reason: 'refusal' }), sheet: 'simple', toast: /couldn't sort/ },
     { name: 'garbage', reply: () => ({ text: 'I am not sure what you mean' }), sheet: 'simple', toast: /garbled/ },
-    { name: 'schema rejected (400) then plain text', seq: [{ status: 400 }, { text: JSON_OK }], sheet: 'ai', toast: null }
+    { name: 'schema rejected (400) then plain text', seq: [{ status: 400, error: { type: 'invalid_request_error', message: 'output_config.format: json_schema is not supported' } }, { text: JSON_OK }], sheet: 'ai', toast: null },
+    { name: 'out of credit (400)', reply: () => ({ status: 400, error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } }), sheet: 'simple', toast: /out of credit/, calls: 1 },
+    { name: 'prompt too long (400)', reply: () => ({ status: 400, error: { type: 'invalid_request_error', message: 'prompt is too long: 210000 tokens > 200000 maximum' } }), sheet: 'simple', toast: /more than the AI can take/, calls: 1 },
+    { name: 'key not permitted (403)', reply: () => ({ status: 403, error: { type: 'permission_error', message: 'not allowed' } }), sheet: 'simple', toast: /didn't allow/, calls: 1 },
+    { name: 'some other 400', reply: () => ({ status: 400, error: { type: 'invalid_request_error', message: 'messages.0: bad' } }), sheet: 'simple', toast: /turned that request down/, calls: 1 }
   ];
   for(const md of modes){
     const app = await open(browser, url, { state: makeState({ checkins: [{ date: DAY, energy: 3, pain: 6, focus: 5, mood: 5, capacity: 'low', focusCategory: null }] }), ls: { 'pace.apikey': 'sk-test' } });
     const { page } = app;
-    let n = 0;
+    let n = 0, bodies = [];
     if(md.abort) await page.route('https://api.anthropic.com/**', r => r.abort('internetdisconnected'));
-    else await mockAnthropic(page, () => md.seq ? md.seq[Math.min(n++, md.seq.length - 1)] : md.reply());
+    else bodies = await mockAnthropic(page, () => md.seq ? md.seq[Math.min(n++, md.seq.length - 1)] : md.reply());
     const opened = await dumpAndSort(page, SPOKEN);
     const sub = opened ? await page.textContent('#ss-sub-1') : '';
     check(opened && (md.sheet === 'ai' ? /sorted with AI/ : /simple sort/).test(sub), md.name + ': sheet opens (' + sub + ')');
     const t = (await app.toasts()).join(' / ');
     check(md.toast ? md.toast.test(t) : !/simple|garbled|busy|reach/i.test(t), md.name + ': honest toast (' + t + ')');
+    if(md.toast) check(!/garbled/.test(t) || /garbage/.test(md.name), md.name + ': not called garbled');
+    if(md.calls) eq(bodies.length, md.calls, md.name + ': no plain-text retry');
     if(opened){
       await confirmSheet(page);
       const tasks = (await S(page)).tasks;

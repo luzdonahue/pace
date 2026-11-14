@@ -1,7 +1,7 @@
 import { store } from './core-store.js';
 import { catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfDay, buildBreakdownPrompt, extractJsonItems, BREAKDOWN_SCHEMA } from './core-logic.js';
 import { showToast } from './ui-shell.js';
-import { rankTasks, buildRankCtx, rankNote, nudgeBetween, inferWeights } from './core-rank.js';
+import { rankTasks, buildRankCtx, rankNote, placeInBand, inferWeights } from './core-rank.js';
 import { localDateStr } from './core-dates.js';
 
 /* ===== TODAY RENDER ===== */
@@ -37,15 +37,22 @@ function renderToday(){
   var cntEl = document.getElementById('today-open-count');
   if(cntEl) cntEl.textContent = todayTasks.length+' open';
 
-  var lastCI = state.checkins.length ? state.checkins[state.checkins.length-1] : null;
-  if(lastCI){
-    var capInfo = calcCapacity(lastCI);
-    var eEl = document.getElementById('strip-energy'); if(eEl) eEl.textContent = lastCI.energy;
-    var pEl = document.getElementById('strip-pain');   if(pEl) pEl.textContent = lastCI.pain;
-    var fEl = document.getElementById('strip-focus');  if(fEl) fEl.textContent = lastCI.focus;
-    var capFill = document.getElementById('strip-cap-fill');
+  // Today's check-in only (ctx.checkin = checkinForDay in core-rank.js). Before the
+  // person has checked in today: a neutral strip, the default medium tile count from
+  // settings, and one gentle invitation — never yesterday's numbers.
+  var todayCI = ctx.checkin;
+  var medN = (state.prefs && state.prefs.medTasks) ? state.prefs.medTasks : 3;
+  var eEl = document.getElementById('strip-energy');
+  var pEl = document.getElementById('strip-pain');
+  var fEl = document.getElementById('strip-focus');
+  var capFill = document.getElementById('strip-cap-fill');
+  var capNote = document.getElementById('strip-cap-note');
+  if(todayCI){
+    var capInfo = calcCapacity(todayCI);
+    if(eEl) eEl.textContent = todayCI.energy;
+    if(pEl) pEl.textContent = todayCI.pain;
+    if(fEl) fEl.textContent = todayCI.focus;
     if(capFill) capFill.style.width = capInfo.pct;
-    var capNote = document.getElementById('strip-cap-note');
     if(capNote){
       var lbl = {high:'High',med:'Medium',low:'Low'}[capInfo.level];
       var focChip = '';
@@ -55,6 +62,14 @@ function renderToday(){
         focChip = ' <span style="display:inline-flex;align-items:center;gap:3px;background:'+focColor+'22;color:'+focColor+';border-radius:8px;padding:1px 7px;font-size:10px;font-weight:600;vertical-align:middle;"><span style="width:6px;height:6px;border-radius:50%;background:'+focColor+';display:inline-block;"></span>focus: '+focLabel+'</span>';
       }
       capNote.innerHTML = '<em>'+lbl+' capacity</em> — '+capInfo.tasks+' tasks suggested today.'+focChip;
+    }
+  } else {
+    [eEl, pEl, fEl].forEach(function(el){ if(el) el.textContent = '–'; });
+    if(capFill) capFill.style.width = '0%';
+    if(capNote){
+      capNote.innerHTML = 'No check-in yet today — <button type="button" id="strip-checkin-invite" style="background:none;border:none;padding:0;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer;">check in</button> whenever you’re ready.';
+      var inv = document.getElementById('strip-checkin-invite');
+      if(inv) inv.addEventListener('click', function(){ if(window.showScreen) window.showScreen('checkin'); });
     }
   }
   // One quiet line when today's check-in is shaping the order
@@ -100,7 +115,7 @@ function renderToday(){
     if(listViewEl) listViewEl.classList.remove('show');
     if(canvasEl) canvasEl.style.display='';
 
-    var capTasks = lastCI ? calcCapacity(lastCI).tasks : 3;
+    var capTasks = todayCI ? calcCapacity(todayCI).tasks : medN;
     var visible = todayTasks.slice(0, capTasks);
     var backlog = todayTasks.slice(capTasks);
 
@@ -264,26 +279,20 @@ function makeTLRow(task, visual){
   return row;
 }
 
-/* Put a task at `toIdx` of the list's visual order with `newPriority`, and make the
-   shared ranking agree: a small per-task nudge places it between its new same-band
-   neighbours, and manual ranks are renumbered to the new order (ties stay put).
-   One save; every screen then shows the same order. */
+/* Put a task at `toIdx` of the list's visual order with `newPriority`. The shared
+   ranking learns it as a manual order for TODAY inside the task's band (placeInBand in
+   core-rank.js): it never moves a task's score, so the order can only change among
+   tasks of the same priority, and it resets at the next local day. One save; every
+   screen then shows the same order. */
 function placeTLTask(taskId, toIdx, newPriority, visual){
   var state = store.get();
-  var task = visual.find(function(t){return t.id===taskId;});
-  if(!task) return;
-  var order = visual.filter(function(t){return t.id!==taskId;});
-  toIdx = Math.max(0, Math.min(order.length, toIdx));
-  order.splice(toIdx, 0, task);
-  var above = order[toIdx-1] && tlPrio(order[toIdx-1])===newPriority ? order[toIdx-1] : null;
-  var below = order[toIdx+1] && tlPrio(order[toIdx+1])===newPriority ? order[toIdx+1] : null;
-  var nudge = nudgeBetween(task, newPriority, above, below, rankCtx(state));
-  order.forEach(function(t, k){
-    var live = state.tasks.find(function(x){return x.id===t.id;});
-    if(live) live.rank = k;
+  var placed = placeInBand(visual, taskId, toIdx, newPriority);
+  if(!placed) return;
+  var today = localDateStr();
+  state.tasks.forEach(function(t){
+    if(t.id === taskId){ t.priority = newPriority; delete t.nudge; }
+    if(Object.prototype.hasOwnProperty.call(placed.ranks, t.id)){ t.rank = placed.ranks[t.id]; t.rankDay = today; }
   });
-  var liveTask = state.tasks.find(function(x){return x.id===taskId;});
-  if(liveTask){ liveTask.priority = newPriority; liveTask.nudge = nudge; }
   store.save();
   renderToday();
 }
@@ -679,7 +688,11 @@ var BD_FAIL_MSG = {
   network: "Couldn't reach the AI — type your own steps, or try again in a bit.",
   auth:    "The AI key doesn't seem right (check Settings) — you can type your own steps.",
   busy:    'The AI is busy right now — type your own steps, or try again in a bit.',
-  quota:   "Today's AI help is used up — you can type your own steps."
+  quota:   "Today's AI help is used up — you can type your own steps.",
+  permission: "The AI didn't allow that request (check the key in Settings) — you can type your own steps.",
+  billing: 'The AI account behind this key is out of credit — you can type your own steps.',
+  toolong: 'That was more than the AI can take at once — you can type your own steps.',
+  rejected: 'The AI service turned that request down — you can type your own steps.'
 };
 
 /* AI prefill for the breakdown panel. Guarded against two races:
@@ -828,8 +841,11 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
   // apart in step order, so equal-weight steps show in the order they are done.
   var bornAt = Date.parse(parent.createdAt); if(!isFinite(bornAt)) bornAt = Date.now();
   var parentEnergy = (parent.energy==='body'||parent.energy==='mind'||parent.energy==='both') ? parent.energy : 'both';
+  // One breakdown = one group: its steps keep their sequence on every screen
+  // (rankTasks seats them in groupSeq order on the positions the group holds).
+  var groupId = 'bd-' + Math.random().toString(36).slice(2,10);
   var children = steps.map(function(s, si){
-    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy||parentEnergy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date(bornAt + si).toISOString(),completedAt:null};
+    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy||parentEnergy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date(bornAt + si).toISOString(),completedAt:null,groupId:groupId,groupSeq:si};
   });
   // Atomic swap: one in-memory splice, ONE save (write-through). The parent
   // and its steps can never be persisted together.

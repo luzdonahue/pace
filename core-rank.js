@@ -12,10 +12,22 @@
                                 standing main challenge (profile.limitFactor)
                focus bonus      today's focus category moves up
                category nudge   the user's category order, a tiny tie-breaker
-           + manual nudge (task.nudge, set only when the person moves a task by hand
-             in the list view; kept outside the cap because it is their own choice)
-   Ties: manual rank, then oldest first (createdAt), then id — so the same tasks
-   always come out in the same order.
+   Nothing else is added to the score — not even a manual move — so whatever the
+   inputs, a task's score stays inside its own band's reach (priority ± ADJ_CAP).
+   Ties: oldest first (createdAt), then id — so the same tasks always come out in
+   the same order.
+
+   Arranging inside a band (never across bands): after the score order is set, some
+   tasks of the SAME priority are re-seated among the positions they already hold
+   together. Scores decide which positions such a set gets; the set's own order
+   decides who sits where. Two kinds of set:
+     - manual order: tasks the person arranged by hand in the list view TODAY
+       (task.rank with task.rankDay === today). It resets at the next local day,
+       like the check-in it was made against. Older saved task.nudge values are ignored.
+     - breakdown steps: steps of one breakdown (task.groupId) keep their step order
+       (task.groupSeq). A step with a manual rank today follows the manual order.
+   A set only holds tasks of one priority, so every task still sits on a score from
+   its own band, and the mosaic, list and sort queue all read this one order.
    Tile SIZE is not decided here: it comes from priority alone (see tileSize in ui-today). */
 
 /* All tuning in one place. Each value in plain words: */
@@ -32,9 +44,8 @@ var W = {
   FOCUS_BONUS:      0.6,  // a task in today's focus category moves up this much (unchanged from before)
   CAT_STEP:         0.04, // each place lower in the category order moves a task down this much (unchanged)
   ADJ_KNEE:         0.6,  // fit adjustments up to this size count in full (so the old focus/category values are exact)
-  ADJ_CAP:          0.95, // beyond the knee they are squeezed smoothly toward this and never reach it, so a task
+  ADJ_CAP:          0.95  // beyond the knee they are squeezed smoothly toward this and never reach it, so a task
                           // crosses at most one priority band, and two big adjustments still keep their order
-  NUDGE_MAX:        2     // a manual nudge never exceeds this either way
 };
 
 var LEVEL = { low: 0, med: 1, high: 2 };
@@ -85,7 +96,7 @@ function limits(ctx){
   return { body: body, mind: mind };
 }
 
-/* Score one task. Returns {score, parts:{priority, effort, energy, focus, category, adjust, capped, nudge}}. */
+/* Score one task. Returns {score, parts:{priority, effort, energy, focus, category, adjust, capped}}. */
 function scoreTask(task, ctx){
   ctx = ctx || {};
   var p = prio(task);
@@ -117,23 +128,59 @@ function scoreTask(task, ctx){
 
   var raw = effort + energy + focus + category;
   var adjust = squeeze(raw);
-  var nudge = Math.max(-W.NUDGE_MAX, Math.min(W.NUDGE_MAX, num(task && task.nudge, 0)));
   return {
-    score: round4(p + adjust + nudge),
+    score: round4(p + adjust),
     parts: { priority: p, effort: round4(effort), energy: round4(energy), focus: round4(focus),
-             category: round4(category), adjust: round4(adjust), capped: adjust !== raw, nudge: round4(nudge) }
+             category: round4(category), adjust: round4(adjust), capped: adjust !== raw }
   };
+}
+
+/* Oldest first, then id: the last word in every comparison, so the order is total. */
+function compareAge(a, b){
+  var ca = String(a.task.createdAt || ''), cb = String(b.task.createdAt || '');
+  if(ca !== cb) return ca < cb ? -1 : 1;
+  var ia = String(a.task.id || ''), ib = String(b.task.id || '');
+  return ia < ib ? -1 : ia > ib ? 1 : 0;
 }
 
 /* Deterministic comparison of two scored entries {task, score}. */
 function compareScored(a, b){
   if(a.score !== b.score) return a.score - b.score;
-  var ra = num(a.task.rank, 0), rb = num(b.task.rank, 0);
-  if(ra !== rb) return ra - rb;
-  var ca = String(a.task.createdAt || ''), cb = String(b.task.createdAt || '');
-  if(ca !== cb) return ca < cb ? -1 : 1;
-  var ia = String(a.task.id || ''), ib = String(b.task.id || '');
-  return ia < ib ? -1 : ia > ib ? 1 : 0;
+  return compareAge(a, b);
+}
+
+/* Is this task arranged by hand today? */
+function manualToday(t, todayStr){
+  return !!(t && todayStr && t.rankDay === todayStr && typeof t.rank === 'number' && isFinite(t.rank));
+}
+/* The same-priority set a task is arranged within (see header), or null. */
+function setKey(t, todayStr){
+  var p = prio(t);
+  if(manualToday(t, todayStr)) return 'm' + p;
+  if(t && typeof t.groupId === 'string' && t.groupId && typeof t.groupSeq === 'number' && isFinite(t.groupSeq)) return 'g' + p + ':' + t.groupId;
+  return null;
+}
+/* Re-seat each set's members, in the set's own order, on the positions the set holds. */
+function arrangeSets(scored, todayStr){
+  var sets = {}, keys = [];
+  scored.forEach(function(e, i){
+    var k = setKey(e.task, todayStr);
+    if(!k) return;
+    if(!sets[k]){ sets[k] = []; keys.push(k); }
+    sets[k].push(i);
+  });
+  var out = scored.slice();
+  keys.forEach(function(k){
+    var slots = sets[k];
+    if(slots.length < 2) return;
+    var field = k.charAt(0) === 'm' ? 'rank' : 'groupSeq';
+    var members = slots.map(function(i){ return scored[i]; }).sort(function(a, b){
+      var d = a.task[field] - b.task[field];
+      return d !== 0 ? d : compareAge(a, b);
+    });
+    slots.forEach(function(slot, j){ out[slot] = members[j]; });
+  });
+  return out;
 }
 
 /* Infer weights for a freshly captured task from its text alone (no AI).
@@ -173,21 +220,28 @@ function isOnPlate(task, todayStr){
    focusCategory|null, flare:boolean}. Returns a NEW array of the on-plate tasks, best-first. */
 function rankTasks(tasks, ctx){
   ctx = ctx || {};
-  return (tasks || []).filter(function(t){
+  var scored = (tasks || []).filter(function(t){
     if(!isOnPlate(t, ctx.todayStr)) return false;
     if(ctx.flare && prio(t) > 2) return false;
     return true;
-  }).map(function(t){ return { task: t, score: scoreTask(t, ctx).score }; })
-    .sort(compareScored)
-    .map(function(e){ return e.task; });
+  }).map(function(t){ return { task: t, score: scoreTask(t, ctx).score }; });
+  scored.sort(compareScored);
+  return arrangeSets(scored, ctx.todayStr).map(function(e){ return e.task; });
+}
+
+/* THE definition of "today's check-in", used by every screen: the latest check-in
+   dated todayStr (a local 'YYYY-MM-DD'), or null before the person has checked in
+   today. Yesterday's numbers are never presented or used as today's. */
+function checkinForDay(state, todayStr){
+  var cis = state && Array.isArray(state.checkins) ? state.checkins : [];
+  for(var i = cis.length - 1; i >= 0; i--){ if(cis[i] && todayStr && cis[i].date === todayStr) return cis[i]; }
+  return null;
 }
 
 /* The one place a ranking ctx is assembled from app state. todayStr = localDateStr(). */
 function buildRankCtx(state, todayStr){
   state = state || {};
-  var cis = Array.isArray(state.checkins) ? state.checkins : [];
-  var ci = null;
-  for(var i = cis.length - 1; i >= 0; i--){ if(cis[i] && cis[i].date === todayStr){ ci = cis[i]; break; } }
+  var ci = checkinForDay(state, todayStr);
   var lf = state.profile && state.profile.limitFactor;
   return {
     todayStr: todayStr,
@@ -211,20 +265,22 @@ function rankNote(ctx){
   return '';
 }
 
-/* The nudge that places `task` (at `priority`) between `above` and `below` in the current
-   order — used by the list view's manual moves. Either neighbour may be null. Pass only
-   neighbours from the same priority band. When both neighbours share one score the task
-   shares it too, and the manual rank (which the caller renumbers) decides. */
-function nudgeBetween(task, priority, above, below, ctx){
-  var base = scoreTask(Object.assign({}, task, { priority: priority, nudge: 0 }), ctx).score;
-  var sa = above ? scoreTask(above, ctx).score : null;
-  var sb = below ? scoreTask(below, ctx).score : null;
-  var target;
-  if(sa != null && sb != null) target = (sa + sb) / 2;
-  else if(sa != null) target = sa + 0.05;
-  else if(sb != null) target = sb - 0.05;
-  else return 0;
-  return round4(Math.max(-W.NUDGE_MAX, Math.min(W.NUDGE_MAX, target - base)));
+/* A manual move in the list view. `visual` is the list's current order (bands 1..5,
+   each in ranked order); the task goes to index `toIdx` of that order (counted without
+   it) with `newPriority`. Returns {priority, ranks:{id: k}} — the manual ranks for the
+   task's new band, numbered in the new order. The caller saves them with
+   rankDay = today; tasks of other bands are not touched. */
+function placeInBand(visual, taskId, toIdx, newPriority){
+  var task = null;
+  var order = (visual || []).filter(function(t){ if(t.id === taskId){ task = t; return false; } return true; });
+  if(!task) return null;
+  toIdx = Math.max(0, Math.min(order.length, toIdx));
+  order.splice(toIdx, 0, task);
+  var ranks = {}, k = 0;
+  order.forEach(function(t){
+    if(t.id === taskId || prio(t) === newPriority) ranks[t.id] = k++;
+  });
+  return { priority: newPriority, ranks: ranks };
 }
 
-export { inferWeights, isOnPlate, rankTasks, scoreTask, buildRankCtx, rankNote, dayLevel, nudgeBetween, W as RANK_WEIGHTS };
+export { inferWeights, isOnPlate, rankTasks, scoreTask, buildRankCtx, checkinForDay, rankNote, dayLevel, placeInBand, W as RANK_WEIGHTS };

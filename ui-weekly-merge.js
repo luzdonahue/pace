@@ -414,7 +414,10 @@ function showMergeModal(newName, existingTask){
     var modal = document.getElementById('merge-modal');
     var msg = document.getElementById('merge-msg');
     if(!scrim || !modal || !msg){ resolve('keep'); return; }
-    msg.innerHTML = '「'+escHtml(newName)+'」 sounds like 「'+escHtml(existingTask.name)+'」, which is already here.';
+    // A task paused with "not today" is not "already here" on screen: say where it is.
+    var paused = existingTask.status === 'today' && existingTask.notTodayUntil && existingTask.notTodayUntil > localDateStr();
+    msg.innerHTML = '「'+escHtml(newName)+'」 sounds like 「'+escHtml(existingTask.name)+'」, '
+      + (paused ? 'which you set aside for today.' : existingTask.status === 'someday' ? 'which is waiting in Someday.' : 'which is already here.');
     scrim.style.display='flex';
     modal.style.display='block';
   });

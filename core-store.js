@@ -1,5 +1,6 @@
 /* ===== STORE ===== */
 import { localDateStr, localDayOfISO } from './core-dates.js';
+import { checkinForDay } from './core-rank.js';
 var STORE_KEY = 'pace.state.v1';
 
 function uid(){ return Math.random().toString(36).slice(2,10); }
@@ -28,6 +29,15 @@ var DEFAULT_STATE = {
   lastCheckinDate: null,
   dayConvention: 'local' // dates in this state are the user's LOCAL days (see migrateLegacyDays)
 };
+
+/* A saved state worth keeping: onboarded, or holding any task or check-in.
+   A fresh not-yet-onboarded default is not. */
+function holdsRealData(json){
+  try {
+    var s = JSON.parse(json);
+    return !!(s && (s.onboarded === true || (Array.isArray(s.tasks) && s.tasks.length) || (Array.isArray(s.checkins) && s.checkins.length)));
+  } catch(e){ return false; }
+}
 
 /* ===== STORAGE ADAPTER =====
    localStorage stays the fast, synchronous mirror the app reads at boot.
@@ -79,14 +89,23 @@ var storageAdapter = {
   },
   /* Boot/recovery. Always resolves — the app must never fail to boot
      because of this layer. On any failure the app simply runs on
-     localStorage alone and the error hook fires. */
+     localStorage alone and the error hook fires.
+     Nothing is persisted until init has settled (see write): the app may boot
+     on a fresh default before a slow IndexedDB answers, and that default must
+     never reach either copy. `restored` tells the caller that localStorage was
+     replaced from the durable copy, so the app should load again. */
+  _settled: false,
+  _held: false,
+  restored: false,
+  INIT_GIVE_UP_MS: 15000, // IndexedDB that never answers: run on localStorage alone after this
   init: function(){
     var self = this;
-    return self._openDb().then(function(db){
+    var done = false;
+    var work = self._openDb().then(function(db){
+      if(done){ try{ db.close(); }catch(e){} return; } // gave up on it already
       self._db = db;
       self._idbOk = true;
-      return self._idbGet();
-    }).then(function(idbJson){
+      return self._idbGet().then(function(idbJson){
       var lsJson = null;
       try { lsJson = localStorage.getItem(STORE_KEY); } catch(e){}
       if(lsJson && !idbJson){
@@ -99,24 +118,39 @@ var storageAdapter = {
           }
         });
       }
-      if(!lsJson && idbJson){
-        // localStorage was evicted — restore it from the durable copy
-        // before the app loads. This is the entire point of the feature.
-        try { localStorage.setItem(STORE_KEY, idbJson); }
+      if(idbJson && (!lsJson || (lsJson !== idbJson && holdsRealData(idbJson) && !holdsRealData(lsJson)))){
+        // localStorage was evicted (or holds only an empty, not-onboarded
+        // default) — restore it from the durable copy before the app loads.
+        // This is the entire point of the feature.
+        try { localStorage.setItem(STORE_KEY, idbJson); self.restored = true; }
         catch(e){ self._fail(e); }
       }
-      // Both present → localStorage wins (it's the live mirror); IDB
+      // Both hold real data → localStorage wins (it's the live mirror); IDB
       // catches up on the next write. Both empty → brand-new user.
+      });
     }).catch(function(err){
+      if(done) return;
       self._idbOk = false;
       self._db = null;
       self._fail(err);
     });
+    var giveUp = new Promise(function(resolve){
+      setTimeout(function(){
+        if(done) return;
+        self._idbOk = false; self._db = null;
+        self._fail(new Error('IndexedDB did not answer'));
+        resolve();
+      }, self.INIT_GIVE_UP_MS);
+    });
+    return Promise.race([work, giveUp]).then(function(){ done = true; self._settled = true; });
   },
+  /* Writes asked for before init settled were held in memory; true if any were. */
+  hadHeldWrites: function(){ var h = this._held; this._held = false; return h; },
   read: function(){
     try { return localStorage.getItem(STORE_KEY); } catch(e){ return null; }
   },
   write: function(state){
+    if(!this._settled){ this._held = true; return; } // see init: never persist before it settles
     var json;
     try { json = JSON.stringify(state); }
     catch(e){ this._fail(e); return; }
@@ -171,7 +205,10 @@ function healTask(t){
   // newer optional fields: keep when well-typed, drop when not
   if('notTodayUntil' in t && !(typeof t.notTodayUntil === 'string' && DAY_RE.test(t.notTodayUntil))) delete t.notTodayUntil;
   if('staleSnooze' in t && !(typeof t.staleSnooze === 'string' && DAY_RE.test(t.staleSnooze))) delete t.staleSnooze;
-  ['rank','topSince','minutesAtTop'].forEach(function(k){ if(k in t && !isNum(t[k])) delete t[k]; });
+  if('rankDay' in t && !(typeof t.rankDay === 'string' && DAY_RE.test(t.rankDay))) delete t.rankDay;
+  if('nudge' in t) delete t.nudge; // retired: a manual move no longer changes a task's score
+  if('groupId' in t && !(typeof t.groupId === 'string' && t.groupId)) delete t.groupId;
+  ['rank','groupSeq','topSince','minutesAtTop'].forEach(function(k){ if(k in t && !isNum(t[k])) delete t[k]; });
   ['puntCount','repeatCount','minutesGiven'].forEach(function(k){
     if(k in t){ if(isNum(t[k]) && t[k] >= 0) t[k] = Math.round(t[k]); else delete t[k]; }
   });
@@ -284,6 +321,10 @@ var store = {
     if(t){
       // An explicit move (to Today, Someday or done) ends a "not today" pause.
       if(patch && 'status' in patch && !('notTodayUntil' in patch)) delete t.notTodayUntil;
+      // A priority change from anywhere but the list view's own move (drawer, swipe-sort,
+      // the stale "lower" nudge, a merge) ends any manual order: that order was made
+      // inside the old band and means nothing in the new one.
+      if(patch && 'priority' in patch && patch.priority !== t.priority){ delete t.nudge; delete t.rank; delete t.rankDay; }
       Object.assign(t, patch); this.save();
     }
   },
@@ -323,13 +364,8 @@ var store = {
   },
   /* item 4: returns today's check-in capacity level (string e.g. 'low'|'med'|'high') or null */
   _checkinLevel: function(){
-    var s = this._state;
-    var today = localDateStr();
-    if(!Array.isArray(s.checkins)) return null;
-    for(var i=s.checkins.length-1;i>=0;i--){
-      if(s.checkins[i] && s.checkins[i].date===today) return s.checkins[i].capacity||null;
-    }
-    return null;
+    var ci = checkinForDay(this._state, localDateStr());
+    return ci ? (ci.capacity || null) : null;
   },
   /* item 4: append one event; cap at 5000 (drop oldest 500 on overflow).
      Events MUST NOT carry task names/text — stays safe to export and share. */
@@ -441,4 +477,4 @@ function sanitizeState(state){
 }
 
 export { STORE_KEY, uid, DEFAULT_TASKS, DEFAULT_STATE, SAMPLE_GOALS, storageAdapter, store, loadSampleData, sanitizeState,
-         healTask, migrateLegacyDays, addDaysLocal };
+         healTask, migrateLegacyDays, addDaysLocal, holdsRealData };

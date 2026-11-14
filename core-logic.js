@@ -74,37 +74,101 @@ function _scanBalanced(s, start){
   }
   return -1;
 }
-function _itemsFrom(v, keys){
-  if(Array.isArray(v)) return v;
+/* The list inside a parsed reply: a bare array, or an array under one of `keys`, or
+   (last resort) under any key. `named` = it was a bare array or a known key. */
+function _listFrom(v, keys){
+  if(Array.isArray(v)) return {arr:v, named:true};
   if(v && typeof v === 'object'){
-    for(var i=0;i<keys.length;i++) if(Array.isArray(v[keys[i]])) return v[keys[i]];
-    for(var k in v) if(Array.isArray(v[k])) return v[k];
+    for(var i=0;i<keys.length;i++) if(Array.isArray(v[keys[i]])) return {arr:v[keys[i]], named:true};
+    for(var k in v) if(Array.isArray(v[k])) return {arr:v[k], named:false};
   }
   return null;
 }
-function _isObjList(a){
-  return a.length === 0 || a.some(function(x){ return x && typeof x === 'object' && !Array.isArray(x); });
+function _isObj(x){ return !!x && typeof x === 'object' && !Array.isArray(x); }
+/* Items as objects: a plain string item ("call mum") becomes {title}; anything
+   else that is not an object (null, numbers, nested arrays) is dropped. */
+function _normItems(arr){
+  var out = [];
+  arr.forEach(function(x){
+    if(_isObj(x)) out.push(x);
+    else if(typeof x === 'string' && x.trim()) out.push({title: x.trim()});
+  });
+  return out;
+}
+/* Could s[i..] be the start of a JSON value that was cut off? True when the text
+   from i to the end is a valid JSON prefix (so a reply cut at max_tokens), false
+   at the first thing JSON can't contain (prose like "[1) see" or "{ a thought"). */
+function _jsonPrefixOk(s, i){
+  var stack = [], expect = 'value', n = s.length;
+  function afterValue(){ expect = stack.length ? 'sep' : 'done'; }
+  while(i < n){
+    var c = s[i];
+    if(c === ' ' || c === '\n' || c === '\r' || c === '\t'){ i++; continue; }
+    if(expect === 'done') return true;
+    if(expect === 'value' || expect === 'valueOrClose' || expect === 'key' || expect === 'keyOrClose'){
+      if((expect === 'valueOrClose' && c === ']') || (expect === 'keyOrClose' && c === '}')){ stack.pop(); i++; afterValue(); continue; }
+      if(c === '"'){
+        var e = i + 1, esc = false;
+        for(; e < n; e++){ var d = s[e]; if(esc) esc = false; else if(d === '\\') esc = true; else if(d === '"') break; }
+        if(e >= n) return true; // cut inside a string
+        i = e + 1;
+        if(expect === 'key' || expect === 'keyOrClose') expect = 'colon'; else afterValue();
+        continue;
+      }
+      if(expect === 'key' || expect === 'keyOrClose') return false;
+      if(c === '{'){ stack.push('}'); expect = 'keyOrClose'; i++; continue; }
+      if(c === '['){ stack.push(']'); expect = 'valueOrClose'; i++; continue; }
+      var m = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null)/.exec(s.slice(i, i + 32));
+      if(m){
+        i += m[0].length;
+        if(i >= n) return true;
+        afterValue(); continue;
+      }
+      var rest = s.slice(i, i + 5);
+      if(i + rest.length >= n && /^(t(r(ue?)?)?|f(a(l(se?)?)?)?|n(u(ll?)?)?|-)$/.test(rest)) return true; // cut inside a literal
+      return false;
+    }
+    if(expect === 'colon'){ if(c !== ':') return false; expect = 'value'; i++; continue; }
+    if(expect === 'sep'){
+      var top = stack[stack.length - 1];
+      if(c === ','){ expect = (top === '}') ? 'key' : 'value'; i++; continue; }
+      if(c === top){ stack.pop(); i++; afterValue(); continue; }
+      return false;
+    }
+  }
+  return true;
 }
 function extractJsonItems(raw, keys){
   keys = keys || ['tasks','steps','items'];
   var s = String(raw == null ? '' : raw).replace(/```[a-z]*\s*/gi,'').replace(/```/g,'');
-  // 1. Whole, well-formed JSON somewhere in the reply (try a few candidate starts:
-  //    prose like "Here are [3] tasks:" must not win over the real array).
-  var tries = 0;
+  // 1. Whole, well-formed JSON somewhere in the reply. Try candidate starts in order:
+  //    prose like "Here are [3] tasks:" or a stray "[" must not win over (or hide) the
+  //    real JSON. An unbalanced start that is still valid JSON so far is the real reply,
+  //    cut off: stop and salvage it. One that is not valid JSON is prose: skip it.
+  var tries = 0, cutAt = -1, stringsOnly = null;
   for(var i=0;i<s.length && tries<40;i++){
     var c = s[i];
     if(c !== '[' && c !== '{') continue;
     tries++;
     var end = _scanBalanced(s, i);
-    if(end < 0) break; // unbalanced from here on → truncated; salvage below
-    try {
-      var items = _itemsFrom(JSON.parse(s.slice(i, end+1)), keys);
-      if(items && _isObjList(items)) return {items:items, truncated:false, found:true};
-    } catch(e){}
+    if(end < 0){
+      if(_jsonPrefixOk(s, i)){ cutAt = i; break; }
+      continue;
+    }
+    var parsed;
+    try { parsed = JSON.parse(s.slice(i, end+1)); } catch(e){ continue; }
+    var got = _listFrom(parsed, keys);
+    if(!got) continue;
+    if(got.arr.length === 0 || got.arr.some(_isObj)) return {items:_normItems(got.arr), truncated:false, found:true};
+    // a list of plain strings: keep it as a fallback, in case real objects follow
+    if(got.named && !stringsOnly && got.arr.some(function(x){ return typeof x === 'string' && x.trim(); })) stringsOnly = _normItems(got.arr);
   }
-  // 2. Truncated reply: collect each complete {...} inside the first array of objects.
-  var m = /\[\s*\{/.exec(s);
-  if(!m) return {items:[], truncated:false, found:false};
+  if(stringsOnly && cutAt < 0) return {items:stringsOnly, truncated:false, found:true};
+  // 2. Truncated reply: collect each complete {...} inside the first array of objects
+  //    of the cut-off JSON.
+  var re = /\[\s*\{/g; re.lastIndex = cutAt < 0 ? 0 : cutAt;
+  var m = re.exec(s);
+  if(!m) return stringsOnly ? {items:stringsOnly, truncated:false, found:true} : {items:[], truncated:false, found:false};
   var out = [], j = m.index + 1;
   while(j < s.length){
     var open = s.indexOf('{', j);
@@ -116,7 +180,29 @@ function extractJsonItems(raw, keys){
     try { out.push(JSON.parse(s.slice(open, close+1))); } catch(e){ break; }
     j = close + 1;
   }
-  return {items:out, truncated:true, found:out.length > 0};
+  return {items:_normItems(out), truncated:true, found:out.length > 0};
+}
+
+/* ===== AI ERROR MAPPING =====
+   What an error reply from the Messages API (or the Pace proxy, which answers in
+   the same {error:{type,message}} shape) means for the person. Reads the error
+   type and message from the body instead of guessing from the status alone.
+   Returns {kind, retry, message}; kinds are described in adapter-ai.js.
+   'schema' = the request's output_config / JSON schema was rejected: the caller
+   may retry once as plain text. No error maps to "garbled". */
+function classifyAIError(status, body){
+  var err = (body && typeof body === 'object') ? (body.error && typeof body.error === 'object' ? body.error : body) : {};
+  var type = String(err.type || '');
+  var msg = String(err.message || '');
+  var low = (type + ' ' + msg).toLowerCase();
+  function out(kind, retry){ return {kind: kind, retry: !!retry, message: msg}; }
+  if(status === 429 || status === 529 || status >= 500 || type === 'overloaded_error' || type === 'rate_limit_error') return out('busy', true);
+  if(status === 402 || type === 'billing_error' || /credit balance|billing|purchase credits|payment/.test(low)) return out('billing');
+  if(status === 413 || type === 'request_too_large' || /too long|too large|too many tokens|exceeds the maximum|maximum context/.test(low)) return out('toolong');
+  if(status === 401 || type === 'authentication_error') return out('auth');
+  if(status === 403 || type === 'permission_error') return out('permission');
+  if(status === 400 && /output_config|json_schema|output_format|structured output|\bschema\b/.test(low)) return out('schema');
+  return out('rejected');
 }
 
 /* ===== BREAKDOWN PROMPT (Magic-ToDo style) =====
@@ -457,7 +543,7 @@ function buildDumpPrompt(text, focusCategory){
   var cats = _dumpCats();
   var catLines = cats.map(function(c){ return '- "'+c+'": '+DUMP_CAT_DEFS[c]; }).join('\n');
   var focusLine = (focusCategory && DUMP_CAT_DEFS[focusCategory])
-    ? 'TODAY\'S FOCUS: at check-in the user chose to focus on ' + DUMP_CAT_LABELS[focusCategory] + ' today. This does not change what counts as a task. It only means a "' + focusCategory + '" task should be one step more urgent than you would otherwise rate it (3 becomes 2, never past 1).\n\n'
+    ? 'TODAY\'S FOCUS: at check-in the user chose to focus on ' + DUMP_CAT_LABELS[focusCategory] + ' today. It is context for choosing categories only: it does not change what counts as a task, and do not change any task\'s priority because of it — rate priority from their words alone (the app gives today\'s focus its own lift when it orders the day).\n\n'
     : '';
   var ex1 = JSON.stringify({tasks:[
     {title:'Call the pharmacy about the refill', why:'Almost out', category:'health', priority:1, energy:'mind', capacity:'low', confidence:0.95, source_text:'I really need to call the pharmacy about my refill cause I\'m almost out'},
@@ -568,4 +654,4 @@ export { CAT, catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfD
          buildBreakdownPrompt, CAT_KEYWORDS, guessCategory, DUMP_DELIMS, DUMP_FILLERS,
          DUMP_STARTERS, splitOnStarters, cleanDumpPart, parseDump, DUMP_CAT_DEFS,
          DUMP_CAT_EXAMPLES, buildDumpPrompt, getMondayOfWeek, dateStr, calcStreak,
-         rolloverTasks, extractJsonItems, dumpSchema, BREAKDOWN_SCHEMA };
+         rolloverTasks, extractJsonItems, dumpSchema, BREAKDOWN_SCHEMA, classifyAIError };

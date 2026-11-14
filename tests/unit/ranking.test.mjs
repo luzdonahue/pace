@@ -1,7 +1,7 @@
 import './setup.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inferWeights, isOnPlate, rankTasks, scoreTask, buildRankCtx, rankNote, dayLevel, nudgeBetween, RANK_WEIGHTS as W } from '../../core-rank.js';
+import { inferWeights, isOnPlate, rankTasks, scoreTask, buildRankCtx, rankNote, dayLevel, placeInBand, RANK_WEIGHTS as W } from '../../core-rank.js';
 
 const DAY = '2026-11-14', YESTERDAY = '2026-11-13', TOMORROW = '2026-11-15';
 const CATS = ['health','selfcare','creative','work','admin','home','social'];
@@ -100,7 +100,7 @@ test('focus category bonus and category-order nudge keep their old values', () =
   assert.equal(unknown.parts.category, 0.04 * CATS.length);
 });
 
-test('no check-in and no challenge reduces exactly to the old priority + focus + category order', () => {
+test('no check-in and no challenge reduces exactly to the old priority + focus + category order (old ranks without a day are ignored)', () => {
   const rnd = mulberry(7);
   for (let n = 0; n < 200; n++) {
     const tasks = randomTasks(rnd, 12);
@@ -109,17 +109,21 @@ test('no check-in and no challenge reduces exactly to the old priority + focus +
       const ap = a.priority - (focusCategory && a.category === focusCategory ? 0.6 : 0) + CATS.indexOf(a.category) * 0.04;
       const bp = b.priority - (focusCategory && b.category === focusCategory ? 0.6 : 0) + CATS.indexOf(b.category) * 0.04;
       if (Math.abs(ap - bp) > 1e-9) return ap - bp;
-      if ((a.rank || 0) !== (b.rank || 0)) return (a.rank || 0) - (b.rank || 0);
       return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : (a.id < b.id ? -1 : 1);
     });
     assert.equal(ids(rankTasks(tasks, ctx({ focusCategory }))), ids(old));
   }
 });
 
-test('guard rail: a task never crosses more than one priority band, whatever the day', () => {
+test('guard rail: a task never crosses more than one priority band, whatever the day, the manual moves or the saved nudges', () => {
   const rnd = mulberry(42);
   for (let n = 0; n < 300; n++) {
-    const tasks = randomTasks(rnd, 10);
+    const tasks = randomTasks(rnd, 10).map(t => {
+      if (rnd() < 0.5) t.nudge = (rnd() * 8 - 4);                                 // old saved nudges, any size
+      if (rnd() < 0.4) { t.rank = Math.floor(rnd() * 10); t.rankDay = rnd() < 0.7 ? DAY : YESTERDAY; }
+      if (rnd() < 0.3) { t.groupId = 'g' + Math.floor(rnd() * 2); t.groupSeq = Math.floor(rnd() * 5); }
+      return t;
+    });
     const c = ctx({
       checkin: rnd() < 0.8 ? { date: DAY, energy: Math.floor(rnd() * 11), focus: Math.floor(rnd() * 11), pain: Math.floor(rnd() * 11) } : null,
       limitFactor: [null, 'body', 'mind', 'both'][Math.floor(rnd() * 4)],
@@ -131,6 +135,14 @@ test('guard rail: a task never crosses more than one priority band, whatever the
         `p${order[i].priority} ${order[i].id} placed above p${order[j].priority} ${order[j].id}`);
     }
     for (const t of tasks) assert.ok(Math.abs(scoreTask(t, c).parts.adjust) < W.ADJ_CAP);
+    // final placement: the k-th position carries the k-th best score; whoever sits
+    // there must be within reach of it from their own band
+    const slots = order.map(t => scoreTask(t, c).score).sort((a, b) => a - b);
+    order.forEach((t, k) => assert.ok(Math.abs(slots[k] - t.priority) < W.ADJ_CAP,
+      `p${t.priority} ${t.id} sits on score ${slots[k]}`));
+    // and arranging only ever swaps tasks of the same priority
+    const plain = rankTasks(tasks.map(t => ({ ...t, rank: undefined, rankDay: undefined, groupId: undefined, groupSeq: undefined })), c);
+    assert.deepEqual(order.map(t => t.priority), plain.map(t => t.priority));
   }
 });
 
@@ -161,12 +173,15 @@ test('determinism: shuffled input always gives the same order', () => {
   }
 });
 
-test('ties resolve by manual rank, then createdAt, then id', () => {
-  const a = T('a', 3, 'both', 'med', 'admin', { createdAt: '2026-11-02', rank: 1 });
-  const b = T('b', 3, 'both', 'med', 'admin', { createdAt: '2026-11-03', rank: 0 });
-  const c = T('c', 3, 'both', 'med', 'admin', { createdAt: '2026-11-01', rank: 1 });
-  const d = T('d', 3, 'both', 'med', 'admin', { createdAt: '2026-11-01', rank: 1 });
+test('ties resolve by today\'s manual rank, then createdAt, then id', () => {
+  const a = T('a', 3, 'both', 'med', 'admin', { createdAt: '2026-11-02', rank: 1, rankDay: DAY });
+  const b = T('b', 3, 'both', 'med', 'admin', { createdAt: '2026-11-03', rank: 0, rankDay: DAY });
+  const c = T('c', 3, 'both', 'med', 'admin', { createdAt: '2026-11-01', rank: 1, rankDay: DAY });
+  const d = T('d', 3, 'both', 'med', 'admin', { createdAt: '2026-11-01', rank: 1, rankDay: DAY });
   assert.equal(ids(rankTasks([a, b, d, c], ctx())), 'bcda');
+  // yesterday's manual ranks no longer count: oldest first
+  const old = [a, b, c, d].map(t => ({ ...t, rankDay: YESTERDAY }));
+  assert.equal(ids(rankTasks(old, ctx())), 'cdab');
 });
 
 test('rankTasks filters: status, notTodayUntil, flare', () => {
@@ -222,19 +237,86 @@ test('rankNote: one gentle line only when today\'s check-in shapes the order', (
   assert.equal(rankNote(ctx({ checkin: { ...CI.low, date: YESTERDAY } })), '');
 });
 
-test('nudgeBetween places a task between its new neighbours in the shared order', () => {
+test('placeInBand: a manual move arranges the task among its own band, today only', () => {
   const c = ctx({ checkin: CI.med });
-  const band = rankTasks(TASKS, c).filter(t => t.priority === 3); // D E C
-  assert.equal(ids(band), 'DEC');
-  // move C to the top of its band
-  const nudge = nudgeBetween(band[2], 3, null, band[0], c);
-  const moved = TASKS.map(t => t.id === 'C' ? { ...t, nudge } : t);
+  const visual = () => { const r = rankTasks(TASKS, c); return [1, 2, 3, 4, 5].flatMap(p => r.filter(t => t.priority === p)); };
+  assert.equal(ids(visual()), 'FBADEC');
+  const apply = (tasks, placed) => tasks.map(t => t.id in placed.ranks ? { ...t, rank: placed.ranks[t.id], rankDay: DAY } : t);
+  // move C to the top of band 3 (index 3 of the order without C)
+  let placed = placeInBand(visual(), 'C', 3, 3);
+  assert.deepEqual(placed, { priority: 3, ranks: { C: 0, D: 1, E: 2 } });
+  let moved = apply(TASKS, placed);
   assert.equal(ids(rankTasks(moved, c).filter(t => t.priority === 3)), 'CDE');
-  // move D between E and C
-  const n2 = nudgeBetween(band[0], 3, band[1], band[2], c);
-  const moved2 = TASKS.map(t => t.id === 'D' ? { ...t, nudge: n2 } : t);
-  assert.equal(ids(rankTasks(moved2, c).filter(t => t.priority === 3)), 'EDC');
-  assert.equal(nudgeBetween(band[0], 3, null, null, c), 0);
+  // the bands keep their seats: the p3 set takes exactly the positions p3 had before
+  assert.deepEqual(rankTasks(moved, c).map(t => t.priority), rankTasks(TASKS, c).map(t => t.priority));
+  // the next day the manual order is gone and the day's own order shows
+  assert.equal(ids(rankTasks(moved, { ...c, todayStr: TOMORROW, checkin: null })), ids(rankTasks(TASKS, { ...c, todayStr: TOMORROW, checkin: null })));
+  // an unknown task: nothing to do
+  assert.equal(placeInBand(visual(), 'nope', 0, 3), null);
+  // stepping into the band above lands at its end and only that band is numbered
+  placed = placeInBand(visual(), 'D', 3, 2);
+  assert.deepEqual(placed, { priority: 2, ranks: { B: 0, A: 1, D: 2 } });
+});
+
+test('reviewer scenario: a manual move on a hard day never buries an urgent task on a later day', () => {
+  const mk = (id, p, cap, en, cat, cr) => ({ id, name: id, priority: p, capacity: cap, energy: en, category: cat, status: 'today', createdAt: cr });
+  const A = mk('A', 3, 'high', 'body', 'social', '2026-11-01'), B = mk('B', 3, 'low', 'mind', 'health', '2026-11-02');
+  const day1 = { todayStr: YESTERDAY, checkin: { date: YESTERDAY, energy: 2, focus: 6, pain: 8 }, categories: CATS, focusCategory: 'health' };
+  // day 1: the person moves A to the top of the medium band in the list view
+  const v1 = rankTasks([A, B], day1);
+  assert.equal(ids(v1), 'BA');
+  const placed = placeInBand(v1, 'A', 0, 3);
+  const A1 = { ...A, rank: placed.ranks.A, rankDay: YESTERDAY, nudge: -1.84 }, B1 = { ...B, rank: placed.ranks.B, rankDay: YESTERDAY };
+  assert.equal(ids(rankTasks([A1, B1], day1)), 'AB', 'the move holds on its own day');
+  // day 2: a foggy day and an urgent mind-heavy task
+  const U = mk('U', 1, 'high', 'mind', 'social', '2026-11-03');
+  const day2 = { todayStr: DAY, checkin: { date: DAY, energy: 3, focus: 2, pain: 1 }, categories: CATS };
+  const order = rankTasks([U, A1, B1], day2);
+  assert.equal(order[0].id, 'U', 'urgent task first');
+  for (const t of [U, A1, B1]) assert.ok(Math.abs(scoreTask(t, day2).score - t.priority) < W.ADJ_CAP);
+  // even if the move had been made today, the urgent task stays first
+  const A2 = { ...A1, rankDay: DAY }, B2 = { ...B1, rankDay: DAY };
+  assert.equal(ids(rankTasks([U, A2, B2], day2)), 'UAB');
+});
+
+/* ---------- breakdown steps keep their order ---------- */
+test('breakdown steps keep their sequence within the positions the group holds', () => {
+  const painDay = ctx({ checkin: CI.pain });   // body tasks are harder today
+  const step = (id, seq, energy, capacity, extra = {}) => T(id, 3, energy, capacity, 'home', { groupId: 'g1', groupSeq: seq, ...extra });
+  // step 1 is body work (moves down today), step 3 is a quick mind task (moves up)
+  const S1 = step('S1', 0, 'body', 'med'), S2 = step('S2', 1, 'both', 'med'), S3 = step('S3', 2, 'mind', 'low');
+  const other = [T('A', 2, 'mind', 'low', 'admin'), T('B', 3, 'both', 'med', 'work'), T('C', 4, 'mind', 'low', 'admin')];
+  const all = [S3, other[0], S1, other[2], S2, other[1]];
+  const plain = rankTasks(all.map(t => ({ ...t, groupId: undefined, groupSeq: undefined })), painDay);
+  assert.ok(plain.indexOf(plain.find(t => t.id === 'S3')) < plain.indexOf(plain.find(t => t.id === 'S1')), 'without grouping step 3 would come first');
+  const order = rankTasks(all, painDay);
+  const pos = id => order.findIndex(t => t.id === id);
+  assert.ok(pos('S1') < pos('S2') && pos('S2') < pos('S3'), 'steps in sequence: ' + ids(order));
+  // score decides WHICH slots the group gets: the same slots as without grouping
+  const slotsOf = list => list.map((t, i) => t.id.startsWith('S') ? i : -1).filter(i => i >= 0).join();
+  assert.equal(slotsOf(order), slotsOf(plain));
+  // everyone else is where they would be anyway
+  order.forEach((t, i) => { if (!t.id.startsWith('S')) assert.equal(plain[i].id, t.id); });
+  // a finished or snoozed member drops out; the rest keep their order
+  const rest = rankTasks([{ ...S1, status: 'done' }, S2, { ...S3 }, step('S4', 3, 'mind', 'low', { notTodayUntil: TOMORROW })], painDay);
+  assert.equal(ids(rest), 'S2S3');
+  // deterministic under shuffling
+  const rnd = mulberry(11);
+  for (let k = 0; k < 50; k++) assert.equal(ids(rankTasks(shuffle(all.slice(), rnd), painDay)), ids(order));
+});
+
+test('breakdown steps: only steps of the same priority are sequenced, and two breakdowns stay separate', () => {
+  const c = ctx({ checkin: CI.low });
+  const g = (id, gid, seq, p, en, cap) => T(id, p, en, cap, 'home', { groupId: gid, groupSeq: seq });
+  // the person raised step 2 to urgent: it leaves the sequence rather than drag step 1 into band 1
+  const tasks = [g('S1', 'a', 0, 3, 'body', 'high'), g('S2', 'a', 1, 1, 'mind', 'low'), g('S3', 'a', 2, 3, 'mind', 'low'),
+                 g('X1', 'b', 0, 3, 'body', 'high'), g('X2', 'b', 1, 3, 'mind', 'low')];
+  const order = rankTasks(tasks, c);
+  assert.equal(order[0].id, 'S2', 'the urgent step leads');
+  const pos = id => order.findIndex(t => t.id === id);
+  assert.ok(pos('S1') < pos('S3') && pos('X1') < pos('X2'), ids(order));
+  const slots = order.map(t => scoreTask(t, c).score).sort((a, b) => a - b);
+  order.forEach((t, k) => assert.ok(Math.abs(slots[k] - t.priority) < W.ADJ_CAP));
 });
 
 const WEIGHT_CASES = [

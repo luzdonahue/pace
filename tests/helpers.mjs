@@ -22,9 +22,14 @@ export async function launch(extraArgs=[]){
   return chromium.launch({ args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',...extraArgs] });
 }
 export function localDate(d=new Date()){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
-/** A full, onboarded state. Pass overrides (tasks, checkins, prefs, ...). */
-export function makeState(over={}){
-  return Object.assign({tasks:[],profile:{name:'T',intention:''},categories:['health','selfcare','creative','work','admin','home','social'],categoryParents:{},checkins:[],goals:[],wins:[],events:[],prefs:{reminders:false,flare:false,medTasks:3},onboarded:true,lastCheckinDate:localDate(),lastActiveDate:localDate()},over);
+/** A full, onboarded state, already on local days (dayConvention:'local').
+ *  Pass overrides (tasks, checkins, prefs, ...). For the legacy-migration tests pass
+ *  {legacy:true} as the second argument: the state then has no dayConvention, like
+ *  data saved by the old app, and goes through migrateLegacyDays on load. */
+export function makeState(over={}, {legacy=false}={}){
+  const s = Object.assign({tasks:[],profile:{name:'T',intention:''},categories:['health','selfcare','creative','work','admin','home','social'],categoryParents:{},checkins:[],goals:[],wins:[],events:[],prefs:{reminders:false,flare:false,medTasks:3},onboarded:true,lastCheckinDate:localDate(),lastActiveDate:localDate(),dayConvention:'local'},over);
+  if(legacy) delete s.dayConvention;
+  return s;
 }
 export function makeTask(name, over={}){
   return Object.assign({id:Math.random().toString(36).slice(2,10),name,category:'admin',priority:3,energy:'both',capacity:'med',types:[],why:'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null},over);
@@ -45,13 +50,13 @@ export async function openApp(browser, url, {state, ls={}, context={}}={}){
   await page.waitForFunction(()=>window.Pace && document.querySelector('[data-screen].active'), null, {timeout:8000});
   return { ctx, page, errors, toasts:()=>page.evaluate(()=>window.__toasts) };
 }
-/** Mock the Anthropic Messages API. handler(requestBodyJSON) -> {status?, text?, blocks?, stop_reason?}. Returns captured bodies. */
+/** Mock the Anthropic Messages API. handler(requestBodyJSON) -> {status?, error?:{type,message}, text?, blocks?, stop_reason?}. Returns captured bodies. */
 export async function mockAnthropic(page, handler){
   const bodies=[];
   await page.route('https://api.anthropic.com/**', route=>{
     const body = route.request().postDataJSON(); bodies.push(body);
     const r = handler(body) || {}; const headers={'access-control-allow-origin':'*'};
-    if(r.status && r.status!==200) return route.fulfill({status:r.status,contentType:'application/json',headers,body:JSON.stringify({type:'error',error:{type:'x',message:'mock'}})});
+    if(r.status && r.status!==200) return route.fulfill({status:r.status,contentType:'application/json',headers,body:JSON.stringify({type:'error',error:r.error||{type:'x',message:'mock'}})});
     route.fulfill({status:200,contentType:'application/json',headers,body:JSON.stringify({content:r.blocks||[{type:'text',text:r.text||''}],stop_reason:r.stop_reason||'end_turn'})});
   });
   return bodies;

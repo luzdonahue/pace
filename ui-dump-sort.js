@@ -1,6 +1,6 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
 import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
-import { inferWeights } from './core-rank.js';
+import { inferWeights, checkinForDay } from './core-rank.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -106,8 +106,10 @@ function whisperFailMessage(code, again){
 function keepRecording(blob, code){
   var again = !!(_whisperPending && _whisperPending.blob === blob);
   _whisperPending = { blob: blob, tries: again ? _whisperPending.tries + 1 : 1 };
-  var msg = code === 'cancelled' ? "Stopped. Your recording is kept — tap the mic to transcribe it, or let it go." : whisperFailMessage(code, again);
-  showToast(code === 'cancelled' ? 'Stopped — recording kept' : 'Recording kept — nothing lost');
+  var msg = code === 'cancelled' ? "Stopped. Your recording is kept — tap the mic to transcribe it, or let it go."
+    : code === 'away' ? "You stepped away mid-recording, so it stopped there. It's kept — tap the mic to turn it into words, or let it go."
+    : whisperFailMessage(code, again);
+  showToast(code === 'cancelled' || code === 'away' ? 'Stopped — recording kept' : 'Recording kept — nothing lost');
   resetMicUI();
   voiceNote(msg, [
     { id:'dump-voice-retry', label:'Try again', onClick: function(){ whisperTranscribe(_whisperPending && _whisperPending.blob); } },
@@ -135,6 +137,12 @@ function whisperTranscribe(blob){
     keepRecording(blob, (err && err.code) || 'load');
   });
 }
+/* Each tap that starts HQ recording is one attempt. Tapping again while the browser's
+   permission prompt is still open cancels that attempt: when the prompt answers later,
+   a cancelled attempt only stops its microphone stream and does nothing else. */
+var _whisperAttempt = 0;
+function stopStream(stream){ try{ stream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){} }
+function cancelWhisperAttempt(){ _whisperAttempt++; resetMicUI(); }
 function whisperStartRecording(){
   var el = micEls();
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined'){
@@ -143,24 +151,29 @@ function whisperStartRecording(){
     return;
   }
   voiceNote('');
+  var attempt = ++_whisperAttempt;
   window._whisperRecording = true;
   if(el.btn){ el.btn.classList.add('listening'); }
   if(el.lbl){ el.lbl.textContent = 'listening — tap when done'; }
   navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    if(attempt !== _whisperAttempt || !window._whisperRecording){ stopStream(stream); return; } // cancelled meanwhile
     window._whisperStream = stream;
     var chunks = [];
     var mr = new MediaRecorder(stream);
     window._whisperMR = mr;
     mr.ondataavailable = function(e){ if(e.data && e.data.size > 0) chunks.push(e.data); };
     mr.onstop = function(){
-      stream.getTracks().forEach(function(t){ t.stop(); });
-      window._whisperMR = null;
+      stopStream(stream);
+      if(window._whisperMR === mr) window._whisperMR = null;
       var blob = new Blob(chunks, {type: mr.mimeType || 'audio/webm'});
-      if(!blob.size){ resetMicUI(); showToast("Didn't catch any audio — want to try again?"); return; }
+      if(!blob.size){ resetMicUI(); if(!mr.__paceAway) showToast("Didn't catch any audio — want to try again?"); return; }
+      // Left the dump screen mid-recording: keep the audio for when they come back.
+      if(mr.__paceAway){ keepRecording(blob, 'away'); return; }
       whisperTranscribe(blob);
     };
     mr.start(1000); // gather data every second, so an interruption still leaves audio
   }).catch(function(){
+    if(attempt !== _whisperAttempt) return; // a cancelled attempt says nothing
     showToast("Pace needs the microphone — you can allow it in the browser's site settings");
     resetMicUI();
   });
@@ -386,7 +399,7 @@ document.getElementById('dump-mic').addEventListener('click', function(){
     // Second tap: stop recording
     if(window._whisperRecording){
       if(window._whisperMR){ try{ window._whisperMR.stop(); } catch(e){ resetMicUI(); } }
-      else { resetMicUI(); } // permission prompt still open — just back out
+      else { cancelWhisperAttempt(); } // permission prompt still open — back out; a late answer starts nothing
       return;
     }
     whisperStartRecording();
@@ -415,6 +428,30 @@ document.getElementById('dump-mic').addEventListener('click', function(){
   if(sortBtn) sortBtn.addEventListener('click', function(){
     if(_micListening && _micRec && _micRec.abortForSort) _micRec.abortForSort();
   });
+})();
+
+/* Leaving the dump screen (any route) or the page going into the background stops
+   both voice paths. Basic voice keeps everything it heard in the box. HQ voice stops
+   the recorder and releases the microphone; the audio so far is KEPT as a pending
+   recording (not transcribed in the background), so the mic offers "tap to try
+   again" when they come back — nothing they said is thrown away. */
+function stopVoiceForLeave(){
+  if(_micListening && _micRec && _micRec.abortForSort) _micRec.abortForSort();
+  if(window._whisperRecording){
+    var mr = window._whisperMR;
+    if(mr){ mr.__paceAway = true; try{ mr.stop(); } catch(e){ if(window._whisperStream) stopStream(window._whisperStream); resetMicUI(); } }
+    else cancelWhisperAttempt();
+  }
+}
+(function(){
+  var dumpScreen = document.querySelector('[data-screen="dump"]');
+  if(dumpScreen && typeof MutationObserver !== 'undefined'){
+    new MutationObserver(function(){
+      if(!dumpScreen.classList.contains('active')) stopVoiceForLeave();
+    }).observe(dumpScreen, {attributes:true, attributeFilter:['class']});
+  }
+  document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'hidden') stopVoiceForLeave(); });
+  window.addEventListener('pagehide', stopVoiceForLeave);
 })();
 
 // Test seam (no behaviour): the transcript builder is pure.
@@ -557,6 +594,10 @@ function mapAIItems(arr){
 var SORT_FAIL_MSG = {
   network:  "Couldn't reach the AI — used simple sorting this time",
   auth:     "That AI key doesn't seem right — check Settings. Used simple sorting for now",
+  permission: "The AI didn't allow that request — check the key in Settings. Used simple sorting for now",
+  billing:  'The AI account behind this key is out of credit — used simple sorting for now',
+  toolong:  'That was more than the AI can take in one go — used simple sorting. Smaller pieces work better with AI',
+  rejected: 'The AI service turned that request down — used simple sorting this time',
   busy:     'The AI is busy right now — used simple sorting this time',
   refusal:  "The AI couldn't sort this one — used simple sorting instead",
   unusable: "The AI's reply came back garbled — used simple sorting this time",
@@ -565,10 +606,8 @@ var SORT_FAIL_MSG = {
 
 // Today's focus only: yesterday's check-in is not "today's focus" (same rule as the ranking).
 function currentFocusCategory(){
-  var st = store.get(), today = localDateStr();
-  var cis = st.checkins || [];
-  for(var i = cis.length-1; i >= 0; i--){ if(cis[i] && cis[i].date === today) return cis[i].focusCategory || null; }
-  return null;
+  var ci = checkinForDay(store.get(), localDateStr());
+  return ci ? (ci.focusCategory || null) : null;
 }
 
 // Simple (no-AI) sort. A dump with nothing parseable keeps its text and says so —
@@ -625,7 +664,10 @@ function openSortSheet(){
   })
   .catch(function(e){
     var kind = e && e.kind;
-    var msg = kind === 'quota' ? e.message : (SORT_FAIL_MSG[kind] || SORT_FAIL_MSG.unusable);
+    var proxied = !!(window._paceProxyActive && window._paceProxyActive());
+    var msg = kind === 'quota' ? e.message
+      : (kind === 'permission' && proxied) ? "This copy of Pace isn't allowed to use the shared AI — used simple sorting this time"
+      : (SORT_FAIL_MSG[kind] || SORT_FAIL_MSG.unusable);
     showSimpleSort(text, msg);
   })
   .finally(function(){
@@ -807,10 +849,12 @@ setInterval(checkNewDay, 60000);
 
 storageAdapter.init().then(function(){
   if(!_booted){ bootOnce(); return; }
-  // The safety timeout below booted first (IDB was slow). If init since
-  // restored newer state into localStorage, show it.
-  var disk = storageAdapter.read();
-  if(disk && disk !== JSON.stringify(store.get())) bootApp();
+  // The safety timeout below booted first (IDB was slow); nothing was saved
+  // meanwhile. If init restored the durable copy into localStorage, load it —
+  // the default the early boot showed is dropped. Otherwise save what is in
+  // memory now (it was loaded from localStorage, plus any changes since).
+  if(storageAdapter.restored) bootApp();
+  else if(storageAdapter.hadHeldWrites()) store.save();
 }, bootOnce);
 /* Safety net: if IndexedDB hangs, boot on localStorage alone. The app must
    never fail to boot because of the durability layer. */
