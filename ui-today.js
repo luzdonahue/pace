@@ -810,8 +810,11 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
   var today = localDateStr();
   var prioVal = (parent.priority>=1 && parent.priority<=5) ? parent.priority : 3;
   var whyVal = (parent.why && String(parent.why).trim()) ? String(parent.why).trim().slice(0,140) : '';
-  var children = steps.map(function(s){
-    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+  // Steps take the parent's place in the ranking: they carry its timestamp, one ms
+  // apart in step order, so equal-weight steps show in the order they are done.
+  var bornAt = Date.parse(parent.createdAt); if(!isFinite(bornAt)) bornAt = Date.now();
+  var children = steps.map(function(s, si){
+    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date(bornAt + si).toISOString(),completedAt:null};
   });
   // Atomic swap: one in-memory splice, ONE save (write-through). The parent
   // and its steps can never be persisted together.

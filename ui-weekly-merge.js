@@ -551,8 +551,12 @@ function runMergeQueue(items, idx, added, done){
     var sheet = window._paceSortSheet;
     if(sheet && !sheet.readyToConfirm()) return;
     runMergeQueue(sortItems.slice(), 0, [], function(toAdd){
-      toAdd.forEach(function(item){
+      var addedAt = Date.now();
+      toAdd.forEach(function(item, i){
         var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+        // One ms apart, in the order they were said: equal-weight tasks then rank in
+        // spoken order (the ranking's tie-break is oldest first), not by random id.
+        t.createdAt = new Date(addedAt + i).toISOString();
         store.addTask(t);
         store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
       });
