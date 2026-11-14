@@ -30,23 +30,89 @@ function deviceId(){
 }
 window._paceProxyActive = function(){ return !!proxyUrl(); };
 
+/* Failure kinds the UI can tell apart (err.kind):
+     'nokey'    no AI configured
+     'network'  fetch itself failed (offline, blocked)
+     'auth'     the pasted key was rejected (401/403)
+     'quota'    the managed proxy's daily allowance is used up
+     'busy'     rate limited / overloaded / server error, still failing after one retry
+     'refusal'  the model declined (stop_reason "refusal")
+     'unusable' a reply arrived but had no text we can use
+   err.message is a gentle, stand-alone sentence (the photo flow shows it as-is). */
+var AI_MSG = {
+  nokey:    'AI is off — add a key in Settings',
+  network:  "Couldn't reach the AI — check your connection",
+  auth:     "That key doesn't seem right — check Settings",
+  quota:    "You've used today's AI sorting — it resets tomorrow. Simple sorting still works.",
+  busy:     'The AI is busy right now — try again in a little while',
+  refusal:  "The AI couldn't help with that one",
+  unusable: "The AI's reply came back garbled"
+};
+function aiError(kind, msg){
+  var e = new Error(msg || AI_MSG[kind] || AI_MSG.unusable);
+  e.kind = kind;
+  return e;
+}
+function retryable(status){ return status === 429 || status === 529 || status >= 500; }
+function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+// Short pause before the single retry; tests may shorten it.
+function retryDelay(){ return (typeof window.__paceAIRetryMs === 'number') ? window.__paceAIRetryMs : 1200; }
+
+/* Read a Messages API reply: first non-empty text block (a thinking block may come
+   first), plus stop_reason. 'refusal' throws; 'max_tokens' is returned so callers
+   can salvage the complete part and say so. */
+function readReply(data){
+  if(data && data.stop_reason === 'refusal') throw aiError('refusal');
+  var blocks = (data && Array.isArray(data.content)) ? data.content : [];
+  var text = '';
+  for(var i=0;i<blocks.length;i++){
+    var b = blocks[i];
+    if(b && b.type === 'text' && typeof b.text === 'string' && b.text.trim()){ text = b.text; break; }
+  }
+  if(!text) throw aiError('unusable');
+  return {text: text, stopReason: (data && data.stop_reason) || null, truncated: !!(data && data.stop_reason === 'max_tokens')};
+}
+
 window.PaceAI = {
   getKey: function(){ return localStorage.getItem('pace.apikey') || ''; },
   _remainingToday: null,
+  AI_MSG: AI_MSG,
 
   // True when AI (text) is reachable: managed proxy active OR a BYOK key is set.
   // Use this — not a bare apikey check — to gate AI features. (Photo/vision is the
   // one exception: the proxy is text-only, so it still requires a BYOK key.)
   available: function(){ return !!(proxyUrl() || this.getKey()); },
 
-  claudeCall: async function(messages, maxTokens){
-    if(proxyUrl()) return this._proxyCall(messages, maxTokens);
-    return this._byokCall(messages, maxTokens);
+  /* Back-compatible: resolves to the reply text (photo flow). */
+  claudeCall: async function(messages, maxTokens, opts){
+    var r = await this.request(messages, maxTokens, opts);
+    return r.text;
+  },
+
+  /* Full reply: {text, stopReason, truncated}. opts.schema (a JSON schema) asks
+     the API to guarantee that JSON shape via structured outputs. Throws an Error
+     with .kind (see AI_MSG). Retries once on 429/529/5xx. */
+  request: async function(messages, maxTokens, opts){
+    opts = opts || {};
+    var self = this;
+    var call = proxyUrl() ? '_proxyCall' : '_byokCall';
+    if(call === '_byokCall' && !this.getKey()) throw aiError('nokey');
+    try {
+      return await self[call](messages, maxTokens, opts);
+    } catch(e){
+      if(e && e.kind === 'busy' && e._retry){
+        await wait(retryDelay());
+        return await self[call](messages, maxTokens, opts);
+      }
+      throw e;
+    }
   },
 
   // Managed proxy path: no key in the browser; server holds it, rate-limits per device.
-  _proxyCall: async function(messages, maxTokens){
+  _proxyCall: async function(messages, maxTokens, opts){
     var resp;
+    var body = { messages: messages, max_tokens: maxTokens || 1024 };
+    if(opts && opts.schema) body.output_config = {format:{type:'json_schema', schema: opts.schema}};
     try {
       resp = await fetch(proxyUrl(), {
         method: 'POST',
@@ -54,32 +120,38 @@ window.PaceAI = {
           'content-type': 'application/json',
           'x-pace-device': deviceId()
         },
-        body: JSON.stringify({
-          messages: messages,
-          max_tokens: maxTokens || 1024
-        })
+        body: JSON.stringify(body)
       });
     } catch(e) {
-      throw new Error("Couldn't reach the AI — using simple sorting instead");
+      throw aiError('network');
     }
     if(resp.status === 429){
       var info = {};
       try { info = await resp.json(); } catch(e){}
-      throw new Error((info && info.message) ? info.message
-        : "You've used today's AI sorting — it resets tomorrow. Simple sorting still works.");
+      throw aiError('quota', (info && info.message) ? info.message : AI_MSG.quota);
     }
-    if(!resp.ok) throw new Error("Couldn't reach the AI — using simple sorting instead");
+    if(!resp.ok){
+      var be = aiError(resp.status >= 500 ? 'busy' : 'unusable');
+      be._retry = resp.status >= 500;
+      throw be;
+    }
     var data;
-    try { data = await resp.json(); } catch(e){ throw new Error("Couldn't reach the AI — using simple sorting instead"); }
+    try { data = await resp.json(); } catch(e){ throw aiError('unusable'); }
     if(typeof data.remaining_today === 'number') this._remainingToday = data.remaining_today;
-    if(data.content && data.content[0] && data.content[0].text) return data.content[0].text;
-    throw new Error("Couldn't reach the AI — using simple sorting instead");
+    return readReply(data);
   },
 
-  // BYOK path — unchanged from the pre-item-5 client (key pasted in Settings).
-  _byokCall: async function(messages, maxTokens){
+  // BYOK path — key pasted in Settings, straight to the Messages API.
+  _byokCall: async function(messages, maxTokens, opts){
     var key = this.getKey();
-    if(!key) throw new Error('No API key set');
+    if(!key) throw aiError('nokey');
+    var payload = {
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: maxTokens || 1024,
+      messages: messages
+    };
+    var useSchema = !!(opts && opts.schema) && !this._schemaRejected;
+    if(useSchema) payload.output_config = {format:{type:'json_schema', schema: opts.schema}};
     var resp;
     try {
       resp = await fetch('https://api.anthropic.com/v1/messages', {
@@ -90,20 +162,26 @@ window.PaceAI = {
           'content-type': 'application/json',
           'anthropic-dangerous-direct-browser-access': 'true'
         },
-        body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
-          max_tokens: maxTokens || 1024,
-          messages: messages
-        })
+        body: JSON.stringify(payload)
       });
     } catch(e) {
-      throw new Error("Couldn't reach the AI — using simple sorting instead");
+      throw aiError('network');
     }
-    if(resp.status === 401) throw new Error("That key doesn't seem right — check Settings");
-    if(!resp.ok) throw new Error("Couldn't reach the AI — using simple sorting instead");
-    var data = await resp.json();
-    if(data.content && data.content[0] && data.content[0].text) return data.content[0].text;
-    throw new Error("Couldn't reach the AI — using simple sorting instead");
+    if(resp.status === 401 || resp.status === 403) throw aiError('auth');
+    // If the API ever rejects the schema request (400), stop asking for it on this
+    // device and retry once as plain text; tolerant extraction covers the rest.
+    if(resp.status === 400 && useSchema){
+      this._schemaRejected = true;
+      return this._byokCall(messages, maxTokens, opts);
+    }
+    if(!resp.ok){
+      var be = aiError(retryable(resp.status) ? 'busy' : 'unusable');
+      be._retry = retryable(resp.status);
+      throw be;
+    }
+    var data;
+    try { data = await resp.json(); } catch(e){ throw aiError('unusable'); }
+    return readReply(data);
   }
 };
 
@@ -299,32 +377,6 @@ if(cameraBtn && photoInput){
 
 })();
 
-/* ===== FEATURE 2 — AI dump focus category injection ===== */
-(function(){
-'use strict';
-// Patch the AI dump call in openSortSheet to append focusCategory context.
-// Scoped to DUMP prompts only — breakdown and photo prompts must stay clean
-// (a "weight these more urgent" hint makes no sense mid-breakdown).
-var origClaudeCall = window.PaceAI && window.PaceAI.claudeCall;
-if(window.PaceAI && origClaudeCall){
-  window.PaceAI.claudeCall = function(messages, maxTokens){
-    var isDumpPrompt = messages && messages.length>0 && messages[0].role==='user' &&
-      typeof messages[0].content === 'string' &&
-      messages[0].content.indexOf('You parse brain dumps') === 0;
-    if(window.Pace && isDumpPrompt){
-      var state = window.Pace.store.get();
-      var lastCI = state.checkins.length ? state.checkins[state.checkins.length-1] : null;
-      var focus = lastCI && lastCI.focusCategory;
-      if(focus){
-        var focusLabel = ({health:'Health',selfcare:'Self-care',creative:'Creative',work:'Work',admin:'Admin',home:'Home',social:'Social'})[focus]||focus;
-        var orig = messages[0].content;
-        if(typeof orig === 'string'){
-          messages = messages.slice();
-          messages[0] = Object.assign({}, messages[0], {content: orig + ' The user wants to prioritize '+focusLabel+' today — weight those tasks one step more urgent.'});
-        }
-      }
-    }
-    return origClaudeCall.apply(this, [messages, maxTokens]);
-  };
-}
-})();
+/* (The old focus-injection wrapper that appended a hint after the user's dump is
+   gone: buildDumpPrompt(text, focusCategory) now puts the focus in the
+   instructions, outside the delimited dump.) */
