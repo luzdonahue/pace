@@ -158,6 +158,7 @@ document.addEventListener('click', function(e){
 });
 
 /* ===== SETTINGS — WHISPER ===== */
+var _whisperState = ''; // '' | 'loading' | 'ready' | 'failed' — set by the Whisper module's event
 function updateWhisperUI(){
   var tog = document.getElementById('whisper-toggle');
   var knob = document.getElementById('whisper-knob');
@@ -176,6 +177,12 @@ function updateWhisperUI(){
     } else if(window.__whisperReady){
       stat.textContent = 'Whisper ready';
       stat.style.color = 'var(--creat-hi)';
+    } else if(_whisperState === 'loading'){
+      stat.textContent = 'Loading the voice model…';
+      stat.style.color = 'var(--ink-soft)';
+    } else if(_whisperState === 'failed'){
+      stat.textContent = "The model didn't load last time — it needs a connection the first time";
+      stat.style.color = 'var(--ink-soft)';
     } else {
       stat.textContent = 'Model downloads on first use';
       stat.style.color = 'var(--ink-soft)';
@@ -193,6 +200,14 @@ function toggleWhisper(){
   updateWhisperUI();
 }
 window.toggleWhisper = toggleWhisper;
+// Wired here, not with an inline onclick: the page CSP (script-src 'self') blocks inline handlers.
+var _whisperTog = document.getElementById('whisper-toggle');
+if(_whisperTog) _whisperTog.addEventListener('click', toggleWhisper);
+// Explicit hook from the Whisper module in adapter-platform.js (a separate module scope).
+document.addEventListener('pace:whisper-status', function(e){
+  _whisperState = (e.detail && e.detail.state) || '';
+  updateWhisperUI();
+});
 
 updateWhisperUI();
 

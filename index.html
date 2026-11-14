@@ -2,8 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<!-- S5: CSP — scripts are external-only (boot.js); inline styles allowed for 9 <style> blocks -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.anthropic.com https://*.workers.dev; img-src 'self'; worker-src 'self'" />
+<!-- S5: CSP — scripts are external-only (boot.js); inline styles allowed for 9 <style> blocks.
+     High-quality voice (whisper-worker.js) needs, and only for that worker:
+     - worker-src 'self': the worker is the same-origin file whisper-worker.js (a blob: worker is not allowed).
+     - script-src cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ (that path only, not all of jsDelivr):
+       the worker imports transformers.js from there, and the library then imports its ONNX runtime
+       loader (ort-wasm-simd-threaded.jsep.mjs) from the same folder.
+     - script-src 'wasm-unsafe-eval': lets the ONNX runtime compile its WebAssembly. Allows WebAssembly
+       only; plain eval() stays blocked.
+     - connect-src (same jsDelivr path): the ONNX runtime fetches its .wasm binary from that folder.
+     - connect-src https://huggingface.co: model config, tokenizer and .onnx files (whisper-base.en).
+     - connect-src cas-bridge.xethub.hf.co and the cdn-lfs hosts: huggingface.co answers the large .onnx
+       files with a redirect to its storage hosts (Xet storage now, cdn-lfs for older files), and a
+       redirected fetch is checked against connect-src too.
+     Chromium does not apply this page policy to a same-origin worker file (the worker takes its policy
+     from its own HTTP response), but browsers and hosts that do apply it need exactly these sources;
+     tests/e2e/voice.mjs checks the worker under this policy. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.anthropic.com https://*.workers.dev https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ https://huggingface.co https://cas-bridge.xethub.hf.co https://cdn-lfs.hf.co https://cdn-lfs-us-1.hf.co https://cdn-lfs-eu-1.hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co; img-src 'self'; worker-src 'self'" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Pace</title>
 <meta name="theme-color" content="#FDFBF6" />
@@ -1041,7 +1056,7 @@ header.app-head{display:flex;align-items:baseline;justify-content:space-between;
   <div class="row-list-card" style="padding:14px 16px 16px;margin-top:8px;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
       <span style="font-size:14px;color:var(--ink);font-family:'DM Sans',sans-serif;">High-quality voice (Whisper)</span>
-      <button id="whisper-toggle" role="switch" aria-checked="false" style="width:44px;height:26px;border-radius:13px;border:none;cursor:pointer;position:relative;transition:background .2s;background:var(--rule);flex-shrink:0;" onclick="toggleWhisper()">
+      <button id="whisper-toggle" role="switch" aria-checked="false" style="width:44px;height:26px;border-radius:13px;border:none;cursor:pointer;position:relative;transition:background .2s;background:var(--rule);flex-shrink:0;">
         <span id="whisper-knob" style="position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.18);display:block;"></span>
       </button>
     </div>

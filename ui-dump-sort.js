@@ -6,17 +6,31 @@ import { checkStaleTop } from './ui-checkin.js';
 
 /* ===== DUMP SCREEN ===== */
 
-// Mic — rebuilt
-var _micRec = null;
+/* ---- Mic ----
+   Two voice paths, one rule: whatever the user says ends up in the dump box,
+   appended after what is already there, and nothing they said is thrown away.
+   - HQ voice (Whisper, Settings toggle): record → transcribe in a worker. If the
+     model can't load or times out, the recording is kept and the mic offers a retry.
+   - Basic voice (browser speech recognition): listens until the user taps stop,
+     restarting quietly when the browser ends a session on its own. */
+var _micRec = null;          // current basic-voice session object (see startBasicVoice)
 var _micListening = false;
 // Read-only view for other script blocks (IIFE scopes don't cross <script> boundaries)
 window._isMicListening = function(){ return _micListening; };
 
+var VOICE_IDLE_MS = 90000;   // basic voice: stop after this long with nothing heard
+var VOICE_STOP_GRACE_MS = 2500; // after stop(), give the browser this long to fire onend
+
+function micEls(){
+  return { btn: document.getElementById('dump-mic'), lbl: document.getElementById('dump-mic-label'), ta: document.getElementById('dump-textarea') };
+}
+function defaultMicLabel(){
+  return (window.PaceWhisper && window.PaceWhisper.enabled()) ? 'or speak a brain dump (hq)' : 'or speak a brain dump';
+}
 function resetMicUI(){
-  var btn = document.getElementById('dump-mic');
-  var lbl = document.getElementById('dump-mic-label');
-  if(btn) btn.classList.remove('listening','recording');
-  if(lbl) lbl.textContent = (window.PaceWhisper && window.PaceWhisper.enabled()) ? 'or speak a brain dump (hq)' : 'or speak a brain dump';
+  var el = micEls();
+  if(el.btn) el.btn.classList.remove('listening','recording');
+  if(el.lbl) el.lbl.textContent = _whisperPending ? 'recording kept — tap to try again' : defaultMicLabel();
   _micListening = false;
   _micRec = null;
   window._whisperRecording = false;
@@ -24,150 +38,386 @@ function resetMicUI(){
   window._whisperStream = null;
 }
 
+/* A small note under the mic for things a 2-second toast is too short for:
+   the kept-recording retry, and "basic voice can't run here" guidance. */
+function voiceNote(text, actions){
+  var btn = micEls().btn, wrap = btn && btn.closest('.mic-wrap');
+  var note = document.getElementById('dump-voice-note');
+  if(!text){ if(note) note.remove(); return; }
+  if(!note){
+    note = document.createElement('div');
+    note.id = 'dump-voice-note';
+    note.setAttribute('role','status');
+    note.style.cssText = 'font-size:13px;line-height:1.45;color:var(--ink-soft);background:var(--paper-warm);border-radius:12px;padding:10px 12px;margin:4px 0 8px;';
+    if(wrap && wrap.parentNode) wrap.parentNode.insertBefore(note, wrap.nextSibling);
+    else document.body.appendChild(note);
+  }
+  note.textContent = text;
+  (actions||[]).forEach(function(a){
+    var b = document.createElement('button');
+    b.type = 'button'; b.id = a.id; b.textContent = a.label;
+    b.style.cssText = 'margin:8px 10px 0 0;min-height:36px;padding:6px 12px;border-radius:18px;border:.5px solid var(--rule);background:var(--paper);color:var(--ink);font:inherit;cursor:pointer;';
+    b.addEventListener('click', a.onClick);
+    note.appendChild(document.createElement('br'));
+    note.appendChild(b);
+  });
+}
+
+/* Append text to the dump box after whatever is there now (typed or spoken),
+   keeping the user's caret/selection if they are typing. */
+function sepFor(existing){ return existing && !/\s$/.test(existing) ? ' ' : ''; }
+function setBoxValue(ta, value){
+  var focused = document.activeElement === ta;
+  var s = ta.selectionStart, e = ta.selectionEnd;
+  ta.value = value;
+  if(focused){ try{ ta.setSelectionRange(Math.min(s, value.length), Math.min(e, value.length)); }catch(err){} }
+}
+function appendToDump(text){
+  var ta = micEls().ta;
+  text = String(text || '').trim();
+  if(!ta || !text) return;
+  setBoxValue(ta, ta.value + sepFor(ta.value) + text);
+}
+
+function isIOS(){
+  var ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+function isInstalledIOSApp(){
+  return isIOS() && (navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+}
+var IOS_APP_VOICE_MSG = "On iPhone, basic voice often can't run inside the installed app. Turn on High-quality voice in Settings, or tap the 🎤 key on your keyboard to dictate straight into the box.";
+
+/* ---------- HQ voice (Whisper) ---------- */
+var _whisperPending = null;   // {blob, tries} — a recording we have not turned into text yet
+
+function whisperFailMessage(code, again){
+  if(code === 'timeout') return again
+    ? "The voice model is still taking too long. Your recording is kept — try again on wifi, or type it in for now."
+    : "The voice model took too long. Your recording is kept — tap the mic to try again.";
+  if(code === 'transcribe' || code === 'decode') return again
+    ? "Still couldn't turn that recording into words. It's kept here until you discard it."
+    : "Couldn't turn that recording into words. It's kept — tap the mic to try again.";
+  return again
+    ? "The voice model still couldn't load — it needs an internet connection the first time. Your recording is kept until you discard it."
+    : "The voice model couldn't load — it needs an internet connection the first time. Your recording is kept — tap the mic to try again.";
+}
+function keepRecording(blob, code){
+  var again = !!(_whisperPending && _whisperPending.blob === blob);
+  _whisperPending = { blob: blob, tries: again ? _whisperPending.tries + 1 : 1 };
+  var msg = code === 'cancelled' ? "Stopped. Your recording is kept — tap the mic to transcribe it, or let it go." : whisperFailMessage(code, again);
+  showToast(code === 'cancelled' ? 'Stopped — recording kept' : 'Recording kept — nothing lost');
+  resetMicUI();
+  voiceNote(msg, [
+    { id:'dump-voice-retry', label:'Try again', onClick: function(){ whisperTranscribe(_whisperPending && _whisperPending.blob); } },
+    { id:'dump-voice-discard', label:'Let it go', onClick: function(){ _whisperPending = null; voiceNote(''); resetMicUI(); showToast('Let go — no harm done'); } }
+  ]);
+}
+function whisperTranscribe(blob){
+  if(!blob) return;
+  var el = micEls();
+  voiceNote('');
+  window._whisperRecording = false;
+  window._whisperTranscribing = true;
+  if(el.btn){ el.btn.classList.remove('listening'); el.btn.classList.add('recording'); }
+  if(el.lbl){ el.lbl.textContent = 'working on it… tap to stop'; }
+  window.PaceWhisper.transcribe(blob, function(progressMsg){
+    if(el.lbl && window._whisperTranscribing){ el.lbl.textContent = progressMsg + ' · tap to stop'; }
+  }).then(function(text){
+    window._whisperTranscribing = false;
+    _whisperPending = null;
+    if(text && text.trim()){ appendToDump(text); }
+    else { showToast("Didn't catch any words that time — want to try again?"); }
+    resetMicUI();
+  }).catch(function(err){
+    window._whisperTranscribing = false;
+    keepRecording(blob, (err && err.code) || 'load');
+  });
+}
+function whisperStartRecording(){
+  var el = micEls();
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined'){
+    showToast("This browser can't record for HQ voice");
+    voiceNote("This browser can't record audio for High-quality voice. Turn it off in Settings to use basic voice, or use your keyboard's 🎤 dictation key.");
+    return;
+  }
+  voiceNote('');
+  window._whisperRecording = true;
+  if(el.btn){ el.btn.classList.add('listening'); }
+  if(el.lbl){ el.lbl.textContent = 'listening — tap when done'; }
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    window._whisperStream = stream;
+    var chunks = [];
+    var mr = new MediaRecorder(stream);
+    window._whisperMR = mr;
+    mr.ondataavailable = function(e){ if(e.data && e.data.size > 0) chunks.push(e.data); };
+    mr.onstop = function(){
+      stream.getTracks().forEach(function(t){ t.stop(); });
+      window._whisperMR = null;
+      var blob = new Blob(chunks, {type: mr.mimeType || 'audio/webm'});
+      if(!blob.size){ resetMicUI(); showToast("Didn't catch any audio — want to try again?"); return; }
+      whisperTranscribe(blob);
+    };
+    mr.start(1000); // gather data every second, so an interruption still leaves audio
+  }).catch(function(){
+    showToast("Pace needs the microphone — you can allow it in the browser's site settings");
+    resetMicUI();
+  });
+}
+
+/* ---------- Basic voice (browser speech recognition) ----------
+   The transcript of one recognition run is rebuilt from the full results list
+   on every event (by index, never "append what's new"), which also absorbs the
+   Android Chrome quirk where each final result repeats everything before it. */
+function joinPieces(a, b){
+  if(!a) return b; if(!b) return a;
+  return /\s$/.test(a) || /^\s/.test(b) ? a + b : a + ' ' + b;
+}
+function norm(s){ return String(s||'').trim().replace(/\s+/g,' ').toLowerCase(); }
+function transcriptFromResults(results){
+  var fin = '', interim = '';
+  for(var i = 0; i < results.length; i++){
+    var r = results[i]; if(!r || !r[0]) continue;
+    var t = String(r[0].transcript || '');
+    if(!t.trim()) continue;
+    if(r.isFinal){
+      var nf = norm(fin), nt = norm(t);
+      // Cumulative final ("I need" then "I need to"): replace instead of repeating.
+      if(nf && (nt === nf || (nt.indexOf(nf) === 0 && nt.charAt(nf.length) === ' '))) fin = t.trim();
+      else if(nf && nf.slice(-nt.length) === nt && (nf.length === nt.length || nf.charAt(nf.length - nt.length - 1) === ' ')) { /* exact repeat of what we have */ }
+      else fin = joinPieces(fin, t);
+    } else {
+      interim = joinPieces(interim, t);
+    }
+  }
+  // Same quirk for interim results that already contain the finals.
+  var ni = norm(interim), nf2 = norm(fin);
+  if(nf2 && ni.indexOf(nf2) === 0) interim = interim.trim().slice(fin.trim().length);
+  return { final: fin.trim(), interim: interim.trim() };
+}
+
+function basicVoiceErrorMessage(code){
+  switch(code){
+    case 'not-allowed':
+      return isInstalledIOSApp() ? IOS_APP_VOICE_MSG : "Pace needs the microphone for voice — you can allow it in the browser's site settings.";
+    case 'service-not-allowed':
+      return isIOS() ? IOS_APP_VOICE_MSG : "Speech recognition is switched off on this device. Your keyboard's 🎤 dictation key may still work.";
+    case 'audio-capture':
+      return "Couldn't hear the microphone — another app might be using it. Check it, then tap the mic to try again.";
+    case 'network':
+      return "Basic voice needs an internet connection. What it heard so far is in the box — try again when you're back online.";
+    case 'aborted':
+      return "Listening was interrupted. What it heard so far is in the box — tap the mic to carry on.";
+    case 'language-not-supported':
+      return "Voice doesn't support your language setting here yet — your keyboard's 🎤 dictation key might.";
+    default:
+      return "Voice stopped unexpectedly. What it heard so far is in the box — tap the mic to carry on.";
+  }
+}
+
+function startBasicVoice(SpeechRec){
+  var el = micEls(); var ta = el.ta;
+  voiceNote('');
+  var sess = {
+    stopping: false,      // user tapped stop (or idle stop) — don't restart
+    ended: false,
+    rec: null,
+    written: '',          // final text of the current run already placed in the box
+    tail: '',             // live (interim) text currently shown at the end of the box, incl. separator
+    lastActivity: Date.now(),
+    heardAnything: false, // any audio/result in this whole session
+    quickEnds: 0,         // consecutive runs that ended without hearing anything
+    runStartedAt: 0,
+    watchdog: null,
+    stopTimer: null
+  };
+  _micRec = sess;
+  _micListening = true;
+  if(el.btn){ el.btn.classList.add('listening'); }
+  if(el.lbl){ el.lbl.textContent = 'listening — tap to stop'; }
+
+  function removeTail(){
+    if(!sess.tail) return;
+    var v = ta.value;
+    if(v.slice(-sess.tail.length) === sess.tail) setBoxValue(ta, v.slice(0, -sess.tail.length));
+    else { var k = v.lastIndexOf(sess.tail); if(k >= 0) setBoxValue(ta, v.slice(0, k) + v.slice(k + sess.tail.length)); }
+    sess.tail = '';
+  }
+  function showInterim(text){
+    removeTail();
+    if(!text) { if(el.lbl && _micListening) el.lbl.textContent = 'listening — tap to stop'; return; }
+    if(document.activeElement === ta){
+      // The user is typing: don't move their text around — show the live words under the mic.
+      if(el.lbl) el.lbl.textContent = '“…' + text.slice(-40) + '”';
+      return;
+    }
+    sess.tail = sepFor(ta.value) + text;
+    setBoxValue(ta, ta.value + sess.tail);
+  }
+  // Words already placed in the box are never taken back out.
+  function commitFinal(fin){
+    var w = sess.written;
+    if(!fin || fin === w) return;
+    if(w && norm(w).indexOf(norm(fin)) >= 0) return;   // a repeat of what we already have
+    removeTail();
+    if(fin.indexOf(w) === 0){
+      var delta = fin.slice(w.length);
+      if(!w) appendToDump(delta);
+      else setBoxValue(ta, ta.value + delta);
+    } else {
+      var cp = 0, a = w.toLowerCase(), b = fin.toLowerCase();
+      while(cp < a.length && cp < b.length && a[cp] === b[cp]) cp++;
+      var v = ta.value;
+      if(cp >= Math.max(3, w.length * 0.6) && v.slice(-w.length) === w){
+        // The browser corrected its last words ("to by" → "to buy milk"), and the
+        // user hasn't touched them: swap in the corrected version.
+        setBoxValue(ta, v.slice(0, v.length - w.length) + fin);
+      } else {
+        // The browser started its list over: this is new speech — add it.
+        appendToDump(fin);
+      }
+    }
+    sess.written = fin;
+  }
+  // When a run ends, whatever was still "live" stays in the box as heard.
+  function keepTail(){ sess.tail = ''; }
+
+  function finish(message){
+    if(sess.ended) return;
+    sess.ended = true;
+    clearInterval(sess.watchdog); clearTimeout(sess.stopTimer);
+    keepTail();
+    if(sess.rec){ sess.rec.onresult = sess.rec.onerror = sess.rec.onend = null; }
+    if(_micRec === sess) resetMicUI();
+    if(message){ showToast(message.split(/[.—]/)[0].trim()); voiceNote(message); }
+  }
+  function stop(message){
+    if(sess.stopping) return;
+    sess.stopping = true;
+    sess.stopMessage = message || '';
+    try{ sess.rec && sess.rec.stop(); }catch(e){}
+    // Safety net: some browsers (older iOS) never fire onend.
+    sess.stopTimer = setTimeout(function(){ finish(sess.stopMessage); }, VOICE_STOP_GRACE_MS);
+  }
+  sess.stop = stop;
+  sess.abortForSort = function(){
+    sess.stopping = true; keepTail();
+    try{ sess.rec && sess.rec.abort(); }catch(e){}
+    finish('');
+  };
+
+  function startRun(){
+    var rec = new SpeechRec();
+    sess.rec = rec; sess.written = ''; sess.runStartedAt = Date.now(); sess.runHeard = false;
+    rec.lang = navigator.language || 'en-US';
+    rec.continuous = true;
+    rec.interimResults = true;
+    var activity = function(){ sess.lastActivity = Date.now(); sess.runHeard = true; sess.heardAnything = true; };
+    rec.onaudiostart = function(){ sess.runHeard = true; sess.heardAnything = true; };
+    rec.onspeechstart = activity;
+    rec.onresult = function(e){
+      if(sess.rec !== rec) return;
+      activity();
+      var t = transcriptFromResults(e.results);
+      commitFinal(t.final);
+      showInterim(t.interim);
+    };
+    rec.onerror = function(e){
+      if(sess.rec !== rec) return;
+      var code = e && e.error;
+      if(code === 'no-speech') return;                 // just a quiet moment — keep listening
+      if(code === 'aborted' && sess.stopping) return;  // we asked for it
+      sess.fatal = code || 'unknown';
+      // Normally onend follows; if this browser doesn't send it, end anyway.
+      clearTimeout(sess.stopTimer);
+      sess.stopTimer = setTimeout(function(){ if(sess.rec === rec) finish(basicVoiceErrorMessage(sess.fatal)); }, VOICE_STOP_GRACE_MS);
+    };
+    rec.onend = function(){
+      if(sess.rec !== rec || sess.ended) return;
+      keepTail();
+      if(sess.stopping){ finish(sess.stopMessage); return; }
+      if(sess.fatal){ finish(basicVoiceErrorMessage(sess.fatal)); return; }
+      if(Date.now() - sess.lastActivity > VOICE_IDLE_MS){
+        finish("Stopped listening after a quiet stretch. Everything it heard is in the box — tap the mic to carry on.");
+        return;
+      }
+      // Ended on its own without ever hearing anything, again and again: this
+      // browser can't really listen (typical of the installed iPhone app).
+      if(!sess.runHeard && Date.now() - sess.runStartedAt < 1500){
+        if(++sess.quickEnds >= 3){
+          finish(isIOS() ? IOS_APP_VOICE_MSG : "Voice keeps stopping straight away on this device. Your keyboard's 🎤 dictation key may work better.");
+          return;
+        }
+      } else sess.quickEnds = 0;
+      startRun(); // the browser ended the run on its own — keep listening
+    };
+    try{ rec.start(); }
+    catch(err){
+      finish(isInstalledIOSApp() ? IOS_APP_VOICE_MSG : "Couldn't start the microphone — tap the mic to try again.");
+    }
+  }
+
+  // Idle safety net that also covers browsers that never fire onend:
+  // only a long stretch with no speech and no results stops listening.
+  sess.watchdog = setInterval(function(){
+    if(sess.ended){ clearInterval(sess.watchdog); return; }
+    if(!sess.stopping && Date.now() - sess.lastActivity > VOICE_IDLE_MS){
+      stop("Stopped listening after a quiet stretch. Everything it heard is in the box — tap the mic to carry on.");
+    }
+  }, 5000);
+
+  startRun();
+}
+
 document.getElementById('dump-mic').addEventListener('click', function(){
-  var btn = document.getElementById('dump-mic');
-  var lbl = document.getElementById('dump-mic-label');
-  var ta  = document.getElementById('dump-textarea');
+  // A kept HQ recording waiting for a retry comes first — never strand it.
+  if(_whisperPending && !window._whisperTranscribing && !window._whisperRecording){
+    if(window.PaceWhisper){ whisperTranscribe(_whisperPending.blob); return; }
+  }
 
   // ---- WHISPER PATH ----
-  if(window.PaceWhisper && window.PaceWhisper.enabled() && !window.__whisperImportFailed){
-    // Tap while transcribing: cancel — never trap the user
+  if(window.PaceWhisper && (window.PaceWhisper.enabled() || window._whisperRecording || window._whisperTranscribing)){
+    // Tap while transcribing: stop — the recording is kept for later
     if(window._whisperTranscribing){
       window.PaceWhisper.cancel();
-      window._whisperTranscribing = false;
-      resetMicUI();
-      showToast('Cancelled — no harm done');
       return;
     }
     // Second tap: stop recording
-    if(window._whisperRecording && window._whisperMR){
-      try{ window._whisperMR.stop(); } catch(e){}
+    if(window._whisperRecording){
+      if(window._whisperMR){ try{ window._whisperMR.stop(); } catch(e){ resetMicUI(); } }
+      else { resetMicUI(); } // permission prompt still open — just back out
       return;
     }
-    // First tap: start recording
-    window._whisperRecording = true;
-    if(btn){ btn.classList.add('listening'); }
-    if(lbl){ lbl.textContent = 'listening — tap when done'; }
-    navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
-      window._whisperStream = stream;
-      var chunks = [];
-      var mr = new MediaRecorder(stream);
-      window._whisperMR = mr;
-      mr.ondataavailable = function(e){ if(e.data && e.data.size > 0) chunks.push(e.data); };
-      mr.onstop = function(){
-        stream.getTracks().forEach(function(t){ t.stop(); });
-        window._whisperRecording = false;
-        window._whisperTranscribing = true;
-        if(btn){ btn.classList.remove('listening'); btn.classList.add('recording'); }
-        if(lbl){ lbl.textContent = 'working on it… tap to cancel'; }
-        var blob = new Blob(chunks, {type: mr.mimeType || 'audio/webm'});
-        window.PaceWhisper.transcribe(blob, function(progressMsg){
-          if(lbl && window._whisperTranscribing){ lbl.textContent = progressMsg + ' · tap to cancel'; }
-        }).then(function(text){
-          window._whisperTranscribing = false;
-          if(text && text.trim()){
-            var existing = ta.value || '';
-            var sep = existing && !existing.endsWith(' ') && !existing.endsWith('\n') ? ' ' : '';
-            ta.value = existing + sep + text.trim();
-          }
-          resetMicUI();
-        }).catch(function(err){
-          window._whisperTranscribing = false;
-          var msg = String(err && err.message || '');
-          if(msg === 'cancelled'){ resetMicUI(); return; }
-          if(msg === 'timeout'){ showToast('That took too long — try again on wifi, or use basic voice'); resetMicUI(); return; }
-          showToast("Voice model couldn’t load — using basic voice");
-          resetMicUI();
-          // fall back to Web Speech for this attempt
-          window.__whisperImportFailed = true;
-          var SpeechRecFB = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if(!SpeechRecFB){ return; }
-          var recFB = new SpeechRecFB();
-          recFB.lang = navigator.language || 'en-US';
-          recFB.continuous = false;
-          recFB.interimResults = false;
-          recFB.onresult = function(ev){
-            var t = ev.results[0][0].transcript;
-            var ex2 = ta.value || '';
-            var sep2 = ex2 && !ex2.endsWith(' ') && !ex2.endsWith('\n') ? ' ' : '';
-            ta.value = ex2 + sep2 + t;
-          };
-          recFB.onerror = function(){};
-          try{ recFB.start(); } catch(e2){}
-        });
-      };
-      mr.start();
-    }).catch(function(){
-      showToast("Mic permission needed — check the browser’s site settings");
-      resetMicUI();
-    });
+    whisperStartRecording();
     return;
   }
 
-  // ---- WEB SPEECH PATH ----
-  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if(!SpeechRec){ showToast("Voice isn't supported in this browser"); return; }
-
+  // ---- BASIC VOICE PATH ----
   if(_micListening && _micRec){
-    try{ _micRec.stop(); } catch(e){}
+    _micRec.stop('');
     return;
   }
-
-  var rec = new SpeechRec();
-  _micRec = rec;
-  rec.lang = navigator.language || 'en-US';
-  rec.continuous = true;
-  rec.interimResults = true;
-
-  var committedText = ta.value;
-
-  if(btn){ btn.classList.add('listening'); }
-  if(lbl){ lbl.textContent = 'listening — tap to stop'; }
-  _micListening = true;
-
-  rec.onresult = function(e){
-    var interim = '';
-    var final = '';
-    for(var i = e.resultIndex; i < e.results.length; i++){
-      var t = e.results[i][0].transcript;
-      if(e.results[i].isFinal){ final += t; } else { interim += t; }
-    }
-    if(final){
-      var sep = committedText && !committedText.endsWith(' ') && !committedText.endsWith('\n') ? ' ' : '';
-      committedText += sep + final;
-    }
-    ta.value = committedText + (interim ? ' '+interim : '');
-  };
-
-  rec.onerror = function(e){
-    var code = e.error;
-    if(code === 'not-allowed' || code === 'service-not-allowed'){
-      showToast("Mic permission needed — check the browser’s site settings");
-    } else if(code === 'network'){
-      showToast("Voice needs an internet connection");
-    } else if(code === 'no-speech'){
-      // silent stop
-    } else {
-      showToast("Voice isn’t supported in this browser");
-    }
-    resetMicUI();
-  };
-
-  rec.onend = function(){
-    committedText = ta.value;
-    resetMicUI();
-  };
-
-  try{ rec.start(); } catch(e){ resetMicUI(); showToast("Couldn't start microphone"); }
-
-  // watchdog — some browsers (iOS) never fire onend; never leave the user stuck
-  setTimeout(function(){
-    if(_micListening && _micRec === rec){
-      try{ rec.stop(); } catch(e){}
-      setTimeout(function(){ if(_micListening && _micRec === rec){ resetMicUI(); } }, 1500);
-    }
-  }, 45000);
+  var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SpeechRec){
+    var msg = isIOS() ? IOS_APP_VOICE_MSG : "This browser doesn't offer basic voice. Turn on High-quality voice in Settings, or use your keyboard's 🎤 dictation key.";
+    showToast("Basic voice isn't available here");
+    voiceNote(msg);
+    return;
+  }
+  startBasicVoice(SpeechRec);
 });
+
+// Tapping "Sort" while listening: keep everything heard so far, then stop
+// cleanly so late results don't land in the box after it has been cleared.
+(function(){
+  var sortBtn = document.getElementById('dump-sort-btn');
+  if(sortBtn) sortBtn.addEventListener('click', function(){
+    if(_micListening && _micRec && _micRec.abortForSort) _micRec.abortForSort();
+  });
+})();
+
+// Test seam (no behaviour): the transcript builder is pure.
+window.__paceVoice = { transcriptFromResults: transcriptFromResults };
 
 /* ===== SORT SHEET ===== */
 var _sortItems = [];
