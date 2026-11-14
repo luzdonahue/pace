@@ -1,6 +1,6 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
 var CACHE = 'pace-v24'; // v24: goblin-style parsing, energy-fit ranking, voice fixes, local dates
-var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
+var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',
   './core-store.js', './core-logic.js', './core-dates.js', './core-rank.js',
