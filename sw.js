@@ -50,8 +50,11 @@ self.addEventListener('notificationclick', function(e){
 
 self.addEventListener('fetch', function(e){
   if(e.request.method !== 'GET') return;
-  // API calls (Anthropic) always go to the network
-  if(e.request.url.indexOf('api.anthropic.com') > -1) return;
+  // Only the app's own files are cached here. Everything cross-origin goes straight
+  // to the network: API calls, fonts, and the voice library + model files, which
+  // the voice library already keeps in its own cache (caching them here too would
+  // store tens of MB twice).
+  if(new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.match(e.request).then(function(hit){
       var net = fetch(e.request).then(function(res){

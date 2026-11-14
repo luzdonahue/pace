@@ -213,48 +213,41 @@ document.addEventListener('click', function(e){
 })();
 
 
-/* ===== WHISPER MODULE — runs in a Web Worker so the UI never freezes ===== */
+/* ===== WHISPER MODULE — runs in a Web Worker so the UI never freezes =====
+   The worker is the real same-origin file whisper-worker.js, loaded as a module
+   worker (a blob: worker is blocked by the page CSP's worker-src 'self').
+   transcribe() never throws the recording away: on any failure it rejects with an
+   Error whose .code says why ('load' | 'timeout' | 'transcribe' | 'decode' |
+   'cancelled') and the caller keeps the blob so the user can retry. */
 (function(){
-  var WORKER_SRC = [
-    "import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1';",
-    "let pipePromise = null;",
-    "function getPipe(){",
-    "  if(!pipePromise){",
-    "    pipePromise = (async () => {",
-    "      const opts = { dtype:'q8', progress_callback: (p) => {",
-    "        if(p && p.status==='progress' && p.total){ postMessage({type:'progress', pct: Math.round(p.loaded/p.total*100)}); }",
-    "      }};",
-    "      try { return await pipeline('automatic-speech-recognition','onnx-community/whisper-base.en', {...opts, device:'webgpu'}); }",
-    "      catch(e){ return await pipeline('automatic-speech-recognition','onnx-community/whisper-base.en', {...opts, device:'wasm'}); }",
-    "    })();",
-    "  }",
-    "  return pipePromise;",
-    "}",
-    "onmessage = async (e) => {",
-    "  if(e.data.type !== 'transcribe') return;",
-    "  try {",
-    "    const pipe = await getPipe();",
-    "    postMessage({type:'status', msg:'transcribing'});",
-    "    const result = await pipe(e.data.audio);",
-    "    postMessage({type:'result', text: (result && result.text) ? result.text.trim() : ''});",
-    "  } catch(err){ postMessage({type:'error', msg: String(err && err.message || err)}); }",
-    "};"
-  ].join('\n');
+  var WORKER_URL = new URL('./whisper-worker.js', import.meta.url);
+  var LOAD_IDLE_MS = 60000;          // no word from the worker for this long while loading = stuck
+  var TRANSCRIBE_BASE_MS = 90000;    // plus 3x the audio length once the model is loaded
 
   var worker = null;
   function getWorker(){
     if(worker) return worker;
-    var blob = new Blob([WORKER_SRC], {type:'text/javascript'});
-    worker = new Worker(URL.createObjectURL(blob), {type:'module'});
+    worker = new Worker(WORKER_URL, {type:'module'});
     return worker;
+  }
+  function dropWorker(){
+    if(worker){ try{ worker.terminate(); }catch(e){} worker = null; }
+  }
+  function fail(code, msg){ var e = new Error(msg || code); e.code = code; return e; }
+
+  // Explicit hook for the settings screen: adapter-ai.js listens for this event
+  // (updateWhisperUI lives in that module's scope, not here).
+  function announce(state){
+    try{ document.dispatchEvent(new CustomEvent('pace:whisper-status', {detail:{state:state}})); }catch(e){}
   }
 
   async function decodeTo16kMono(blob){
     var arrayBuf = await blob.arrayBuffer();
     var Ctx = window.AudioContext || window.webkitAudioContext;
     var audioCtx = new Ctx({ sampleRate: 16000 });
-    var decoded = await audioCtx.decodeAudioData(arrayBuf);
-    try { audioCtx.close(); } catch(e){}
+    var decoded;
+    try { decoded = await audioCtx.decodeAudioData(arrayBuf); }
+    finally { try { audioCtx.close(); } catch(e){} }
     var nCh = decoded.numberOfChannels, len = decoded.length;
     var mono = new Float32Array(len);
     for(var ch=0; ch<nCh; ch++){
@@ -268,45 +261,60 @@ document.addEventListener('click', function(e){
   var _activeReject = null;
   window.PaceWhisper = {
     enabled: function(){ return localStorage.getItem('pace.whisper') === '1'; },
+    ready: function(){ return !!window.__whisperReady; },
     cancel: function(){
-      if(worker){ try{ worker.terminate(); }catch(e){} worker = null; }
-      if(_activeReject){ _activeReject(new Error('cancelled')); _activeReject = null; }
+      dropWorker();
+      if(_activeReject){ var r = _activeReject; _activeReject = null; r(fail('cancelled')); }
     },
     transcribe: function(blob, onProgress){
       return new Promise(function(resolve, reject){
-        var settled = false;
-        _activeReject = function(err){ if(!settled){ settled = true; reject(err); } };
-        // hard watchdog: never leave the user stuck
-        var watchdog = setTimeout(function(){
-          // Reject with 'timeout' BEFORE cancel(): cancel's 'cancelled' rejection
-          // would otherwise win and the "took too long" toast would never show.
-          if(!settled){ settled = true; reject(new Error('timeout')); }
-          window.PaceWhisper.cancel();
-        }, 120000);
+        var settled = false, timer = null;
+        function done(err, text){
+          if(settled) return; settled = true; clearTimeout(timer); _activeReject = null;
+          if(err){
+            // A stuck or broken worker is replaced on the next attempt.
+            if(err.code === 'load' || err.code === 'timeout'){ dropWorker(); announce('failed'); }
+            reject(err);
+          } else resolve(text);
+        }
+        function arm(ms, code){ clearTimeout(timer); timer = setTimeout(function(){ done(fail(code || 'timeout')); }, ms); }
+        _activeReject = function(err){ done(err); };
+        arm(LOAD_IDLE_MS);
         decodeTo16kMono(blob).then(function(mono){
-          var w = getWorker();
+          if(settled) return;
+          var secs = mono.length / 16000;
+          var w;
+          try { w = getWorker(); }
+          catch(e){ done(fail('load', 'worker could not start: ' + (e && e.message))); return; }
+          announce('loading');
           w.onmessage = function(e){
             var m = e.data || {};
-            if(m.type === 'progress' && onProgress){ onProgress('downloading voice model… '+m.pct+'%'); }
-            else if(m.type === 'status' && onProgress){ onProgress('transcribing…'); }
+            if(m.type === 'started'){ arm(LOAD_IDLE_MS); }
+            else if(m.type === 'csp'){ try{ console.warn('[Pace voice] blocked by the content security policy: ' + m.directive + ' ' + m.blocked); }catch(e){} }
+            else if(m.type === 'progress'){
+              arm(LOAD_IDLE_MS); // still downloading — keep waiting
+              if(onProgress) onProgress('downloading voice model… ' + m.pct + '%');
+            }
+            else if(m.type === 'ready'){
+              window.__whisperReady = true; announce('ready');
+              arm(TRANSCRIBE_BASE_MS + secs * 3000);
+            }
+            else if(m.type === 'status'){ if(onProgress) onProgress('transcribing…'); }
             else if(m.type === 'result'){
-              clearTimeout(watchdog); window.__whisperReady = true;
-              if(typeof updateWhisperUI === 'function'){ try{ updateWhisperUI(); }catch(err){} }
-              if(!settled){ settled = true; _activeReject = null; resolve(m.text); }
+              window.__whisperReady = true; announce('ready');
+              done(null, m.text || '');
             }
             else if(m.type === 'error'){
-              clearTimeout(watchdog);
-              if(!settled){ settled = true; _activeReject = null; reject(new Error(m.msg)); }
+              done(fail(m.stage === 'transcribe' ? 'transcribe' : 'load', m.msg));
             }
           };
-          w.onerror = function(err){
-            clearTimeout(watchdog);
-            if(!settled){ settled = true; _activeReject = null; reject(new Error('worker failed')); }
+          w.onerror = function(ev){
+            if(ev && ev.preventDefault) ev.preventDefault();
+            done(fail('load', 'worker failed' + (ev && ev.message ? ': ' + ev.message : '')));
           };
           w.postMessage({type:'transcribe', audio: mono}, [mono.buffer]);
         }).catch(function(err){
-          clearTimeout(watchdog);
-          if(!settled){ settled = true; _activeReject = null; reject(err); }
+          done(fail('decode', String(err && err.message || err)));
         });
       });
     }
