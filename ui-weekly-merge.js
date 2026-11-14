@@ -546,11 +546,15 @@ function runMergeQueue(items, idx, added, done){
   newBtn.addEventListener('click', function(){
     var sortItems = window._sortItems || [];
     if(!sortItems.length) return;
+    // The one confirm path for the dump sort sheet. "You decide" tasks must get a
+    // category from the user first — never saved with a silent guess.
+    var sheet = window._paceSortSheet;
+    if(sheet && !sheet.readyToConfirm()) return;
     runMergeQueue(sortItems.slice(), 0, [], function(toAdd){
       toAdd.forEach(function(item){
-        var whyVal2 = (item.why && String(item.why).trim()) ? String(item.why).trim().slice(0,140) : (item._originalText && item._originalText !== item.name ? item._originalText : '');
-        store.addTask({id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category,priority:item.priority,energy:item.energy||'both',capacity:'med',types:[],why:whyVal2,notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null});
-        store.logEvent('task_added', {source:'dump', energy:item.energy||'both', capacity:'med', category:item.category||'admin', types:[], checkinLevel:store._checkinLevel()}); // item 4
+        var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+        store.addTask(t);
+        store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
       });
       var setAside = toAdd._setAsideNames || [];
       var ta = document.getElementById('dump-textarea');

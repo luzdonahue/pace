@@ -1,5 +1,5 @@
 import { store } from './core-store.js';
-import { catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfDay, buildBreakdownPrompt } from './core-logic.js';
+import { catCls, catColor, catRank, calcCapacity, fmtDate, escHtml, timeOfDay, buildBreakdownPrompt, extractJsonItems, BREAKDOWN_SCHEMA } from './core-logic.js';
 import { showToast } from './ui-shell.js';
 import { rankTasks, buildRankCtx, rankNote, nudgeBetween } from './core-rank.js';
 import { localDateStr } from './core-dates.js';
@@ -624,8 +624,30 @@ document.getElementById('resp-open-anyway').addEventListener('click', function()
 /* 2B (replace, don't stack): accepting a breakdown swaps the parent for its
    steps atomically — see store.replaceTask. Cancel/back never touches state. */
 var _bdForTaskId = null; // which task the current bd-input fields were built for
-var _bdSteps = 3;        // granularity: 3 gentle steps (default) or 5 smaller ones
+var _bdSteps = 3;        // granularity: 3 gentle steps or 5 smaller ones
+var _bdManualSteps = null; // the user's own pill choice (wins over the day's default)
 var _bdAiSeq = 0;        // request token — a stale AI reply must never clobber newer fields
+
+// Today's capacity level from the latest check-in ('low'|'med'|'high'|null).
+function bdDayCapacity(){
+  var st = store.get();
+  var ci = st.checkins && st.checkins.length ? st.checkins[st.checkins.length-1] : null;
+  if(!ci) return null;
+  if(ci.capacity === 'low' || ci.capacity === 'med' || ci.capacity === 'high') return ci.capacity;
+  try { return calcCapacity(ci).level; } catch(e){ return null; }
+}
+// Default granularity follows the day: a low-capacity day gets the 5 smaller steps.
+function bdDefaultSteps(){
+  if(_bdManualSteps) return _bdManualSteps;
+  return bdDayCapacity() === 'low' ? 5 : 3;
+}
+function setBdPills(n){
+  document.querySelectorAll('.bd-gran-btn').forEach(function(b){
+    var on = Number(b.dataset.steps) === n;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
 
 function makeBdRow(n){
   var row = document.createElement('div');
@@ -641,6 +663,13 @@ function resetBdInputs(){
   wrap.innerHTML = '';
   for(var i=1;i<=_bdSteps;i++) wrap.appendChild(makeBdRow(i));
 }
+
+var BD_FAIL_MSG = {
+  network: "Couldn't reach the AI — type your own steps, or try again in a bit.",
+  auth:    "The AI key doesn't seem right (check Settings) — you can type your own steps.",
+  busy:    'The AI is busy right now — type your own steps, or try again in a bit.',
+  quota:   "Today's AI help is used up — you can type your own steps."
+};
 
 /* AI prefill for the breakdown panel. Guarded against two races:
    1. a reply for task A landing after the user switched to task B
@@ -660,29 +689,29 @@ function requestBdAI(){
   statusEl.style.cssText = 'font-size:12px;color:#534AB7;font-style:italic;padding:4px 2px 8px;';
   statusEl.textContent = 'thinking of tiny steps…';
   bdInputsEl.parentNode.insertBefore(statusEl, bdInputsEl);
-  window.PaceAI.claudeCall([{
+  window.PaceAI.request([{
     role:'user',
-    content: buildBreakdownPrompt(task, want)
-  }], 768)
-  .then(function(raw){
+    content: buildBreakdownPrompt(task, want, bdDayCapacity())
+  }], 1024, {schema: BREAKDOWN_SCHEMA})
+  .then(function(reply){
     // Stale reply (task switched, granularity changed, or panel closed): drop it.
     if(seq !== _bdAiSeq || _openTaskId !== task.id || !document.getElementById('breakdown').classList.contains('open')) return;
-    var json = raw.replace(/```[a-z]*\n?/gi,'').replace(/```/g,'').trim();
-    var arr = JSON.parse(json);
-    if(!Array.isArray(arr)) throw new Error('malformed');
+    var got = extractJsonItems(reply.text, ['steps']);
     var VALID_ENERGY = {body:1,mind:1,both:1};
+    var VALID_CAP = {low:1,med:1,high:1};
     var steps = [];
-    arr.forEach(function(it){
+    got.items.forEach(function(it){
       try {
         if(steps.length >= want) return; // extras dropped
         if(!it || typeof it !== 'object' || Array.isArray(it)) return; // malformed item: drop it
-        var t = String(it.title||'').trim().slice(0,200);
+        var t = String(it.title||it.name||'').trim().slice(0,200);
         if(!t) return;
-        steps.push({title:t, energy: VALID_ENERGY[it.energy] ? it.energy : 'both'});
+        steps.push({title:t, energy: VALID_ENERGY[it.energy] ? it.energy : 'both', capacity: VALID_CAP[it.capacity] ? it.capacity : 'low'});
       } catch(itemErr){ /* one bad item never sinks the batch */ }
     });
-    if(steps.length !== want) throw new Error('malformed'); // wrong count → manual fields stay
-    // remove status, add hint note
+    // A short-but-real list (e.g. 4 of 5, or the complete steps before a cut-off)
+    // is still useful: show it; the user can add more. Nothing usable → manual.
+    if(!steps.length) throw Object.assign(new Error('malformed'), {kind:'unusable'});
     var st2 = document.getElementById('bd-ai-status');
     if(st2) st2.remove();
     var oldHint = document.getElementById('bd-ai-hint');
@@ -699,6 +728,7 @@ function requestBdAI(){
       var inp = row.querySelector('.bd-input');
       inp.value = step.title;
       inp.dataset.energy = step.energy;
+      inp.dataset.capacity = step.capacity;
       // highlight first step (Feature 3: teal border)
       if(si === 0){
         inp.style.border = '1.4px solid #1D9E75';
@@ -706,26 +736,28 @@ function requestBdAI(){
       bdInputsEl.appendChild(row);
     });
   })
-  .catch(function(){
-    // AI failure or junk reply → quiet manual fallback: empty fields stay usable
+  .catch(function(e){
+    // AI failure or junk reply → manual fallback: the empty fields stay usable,
+    // and for real outages we say so instead of failing silently.
     if(seq !== _bdAiSeq) return; // a newer request owns the status line now
     var st3 = document.getElementById('bd-ai-status');
-    if(st3) st3.remove();
+    if(!st3) return;
+    var msg = e && BD_FAIL_MSG[e.kind];
+    if(msg){ st3.style.fontStyle = 'normal'; st3.style.color = 'var(--ink-soft)'; st3.textContent = msg; }
+    else st3.remove();
   });
 }
 
 /* Granularity pills (Goblin-style step size): 3 gentle steps or 5 smaller ones.
-   Switching regenerates the suggestions at the new size. */
+   Switching regenerates the suggestions at the new size and is remembered as
+   the user's own choice for the rest of the session. */
 document.querySelectorAll('.bd-gran-btn').forEach(function(btn){
   btn.addEventListener('click', function(){
     var n = Number(btn.dataset.steps) === 5 ? 5 : 3;
+    _bdManualSteps = n;
     if(n === _bdSteps) return;
     _bdSteps = n;
-    document.querySelectorAll('.bd-gran-btn').forEach(function(b){
-      var on = Number(b.dataset.steps) === n;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
+    setBdPills(n);
     resetBdInputs();
     requestBdAI();
   });
@@ -737,6 +769,8 @@ document.getElementById('dr-breakdown-btn').addEventListener('click', function()
   // built for — stale steps from another task must never be swapped in.
   if(_openTaskId !== _bdForTaskId){
     _bdForTaskId = _openTaskId;
+    _bdSteps = bdDefaultSteps();
+    setBdPills(_bdSteps);
     resetBdInputs();
   } else {
     // Same task re-opened: keep what the user already typed or edited.
@@ -769,15 +803,15 @@ document.getElementById('bd-confirm').addEventListener('click', function(){
   document.getElementById('bd-inputs').querySelectorAll('.bd-input').forEach(function(inp){
     var v = inp.value.trim();
     if(!v) return;
-    var en = inp.dataset.energy;
-    steps.push({ title: v.slice(0,200), energy: (en==='body'||en==='mind'||en==='both') ? en : 'both' });
+    var en = inp.dataset.energy, cap = inp.dataset.capacity;
+    steps.push({ title: v.slice(0,200), energy: (en==='body'||en==='mind'||en==='both') ? en : 'both', capacity: (cap==='low'||cap==='med'||cap==='high') ? cap : 'low' });
   });
   if(steps.length < 1) return;
   var today = new Date().toISOString().slice(0,10);
   var prioVal = (parent.priority>=1 && parent.priority<=5) ? parent.priority : 3;
   var whyVal = (parent.why && String(parent.why).trim()) ? String(parent.why).trim().slice(0,140) : '';
   var children = steps.map(function(s){
-    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy,capacity:'low',types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+    return {id:Math.random().toString(36).slice(2,10),name:s.title,category:parent.category,priority:prioVal,energy:s.energy,capacity:s.capacity,types:[],why:whyVal,notes:['step of: '+parent.name+' · '+today],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
   });
   // Atomic swap: one in-memory splice, ONE save (write-through). The parent
   // and its steps can never be persisted together.
