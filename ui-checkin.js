@@ -4,7 +4,6 @@ import { inferWeights, isOnPlate } from './core-rank.js';
 import { localDateStr } from './core-dates.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer } from './ui-today.js';
-import { localDateStr } from './core-dates.js';
 
 /* ===== MORNING CHECK-IN SLIDERS ===== */
 var ciValues = {energy:6, pain:3, focus:5, mood:5};
