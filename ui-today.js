@@ -114,24 +114,35 @@ function renderToday(){
       div.className = 'tile '+sz+' '+catCls(task.category);
       div.dataset.taskId = task.id;
       var timerPillHtml = '';
-      if(i === 0){
+      // The first tile keeps its own size now, so the timer button has to fit it:
+      // full pill on hero/large tiles, a small round one in the corner of a medium
+      // tile (its energy tag makes room), none on the smallest tiles — their timer
+      // is in the drawer (10 / 25 min).
+      var pillFits = (sz === 's-hero' || sz === 's-lg' || sz === 's-md');
+      var compactPill = (sz === 's-md');
+      if(i === 0 && pillFits){
         var timerState = window.PaceTimer ? window.PaceTimer.state() : null;
         if(timerState && timerState.taskId === task.id && timerState.running){
           var rem = timerState.remaining;
           var mm = Math.floor(rem/60); var ss = rem%60;
           var lbl = (timerState.paused?'⏸ ':'⏱ ')+mm+':'+(ss<10?'0':'')+ss;
-          timerPillHtml = '<button class="tile-timer-pill tile-timer-live" data-timer-task="'+task.id+'" type="button">'+lbl+'</button>';
+          timerPillHtml = '<button class="tile-timer-pill tile-timer-live'+(compactPill?' compact':'')+'" data-timer-task="'+task.id+'" type="button">'+lbl+'</button>';
         } else {
-          timerPillHtml = '<button class="tile-timer-pill" data-timer-task="'+task.id+'" type="button">&#9654; 25 min</button>';
+          timerPillHtml = compactPill
+            ? '<button class="tile-timer-pill compact" data-timer-task="'+task.id+'" type="button" aria-label="Start a 25-minute timer">&#9654;</button>'
+            : '<button class="tile-timer-pill" data-timer-task="'+task.id+'" type="button">&#9654; 25 min</button>';
         }
       }
+      // Smallest tiles and a medium tile carrying the timer: the name matters more than the energy tag.
+      var showTag = task.energy && sz !== 's-mini' && !(timerPillHtml && compactPill);
       // Tension dot (Feature 2): quiet white dot top-right for high-punt high-priority tasks
       var tensionDotHtml = ((task.puntCount||0) >= 3 && (task.priority||5) <= 3)
         ? '<span style="position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.6);pointer-events:none;"></span>'
         : '';
-      div.innerHTML = tensionDotHtml+'<div class="ttl">'+escHtml(task.name)+'</div>'+(task.energy?'<div class="pillrow"><span class="tag">'+escHtml(task.energy)+'</span></div>':'')+timerPillHtml;
+      div.innerHTML = tensionDotHtml+'<div class="ttl">'+escHtml(task.name)+'</div>'+(showTag?'<div class="pillrow"><span class="tag">'+escHtml(task.energy)+'</span></div>':'')+timerPillHtml;
+      div.title = task.name;
       div.addEventListener('click', function(){ openDrawer(task.id); });
-      if(i === 0){
+      if(timerPillHtml){
         var pill = div.querySelector('.tile-timer-pill');
         if(pill){
           pill.addEventListener('click', function(e){
