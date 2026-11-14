@@ -15,10 +15,11 @@
      - connect-src cas-bridge.xethub.hf.co and the cdn-lfs hosts: huggingface.co answers the large .onnx
        files with a redirect to its storage hosts (Xet storage now, cdn-lfs for older files), and a
        redirected fetch is checked against connect-src too.
+     - img-src blob: (not data:): photo notes open the picked photo through a blob: URL to shrink it.
      Chromium does not apply this page policy to a same-origin worker file (the worker takes its policy
      from its own HTTP response), but browsers and hosts that do apply it need exactly these sources;
      tests/e2e/voice.mjs checks the worker under this policy. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.anthropic.com https://*.workers.dev https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ https://huggingface.co https://cas-bridge.xethub.hf.co https://cdn-lfs.hf.co https://cdn-lfs-us-1.hf.co https://cdn-lfs-eu-1.hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co; img-src 'self'; worker-src 'self'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://api.anthropic.com https://*.workers.dev https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.1/ https://huggingface.co https://cas-bridge.xethub.hf.co https://cdn-lfs.hf.co https://cdn-lfs-us-1.hf.co https://cdn-lfs-eu-1.hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co; img-src 'self' blob:; worker-src 'self'" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Pace</title>
 <meta name="theme-color" content="#FDFBF6" />

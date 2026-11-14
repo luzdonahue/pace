@@ -320,17 +320,20 @@ if(cameraBtn && photoInput){
     if(cameraLbl) cameraLbl.textContent = 'reading your note…';
 
     var img = new Image();
-    var reader = new FileReader();
+    // The photo is opened through a blob: URL — the page CSP allows img-src 'self' blob:
+    // (a data: URL from FileReader is blocked, which made every photo "fail to open").
+    var objUrl = URL.createObjectURL(file);
     // A bad/corrupt file must never leave the button stuck on "reading your note…"
     function photoFail(){
+      URL.revokeObjectURL(objUrl);
       window.Pace.showToast("Couldn't open that photo — try another one");
       resetCameraUI();
       photoInput.value = '';
     }
-    reader.onerror = photoFail;
     img.onerror = photoFail;
-    reader.onload = function(ev){
+    (function(){
       img.onload = function(){
+        URL.revokeObjectURL(objUrl);
         var MAX = 1200;
         var w = img.width, h = img.height;
         if(w > MAX || h > MAX){
@@ -384,9 +387,8 @@ if(cameraBtn && photoInput){
           photoInput.value = '';
         });
       };
-      img.src = ev.target.result;
-    };
-    reader.readAsDataURL(file);
+      img.src = objUrl;
+    })();
   });
 }
 
