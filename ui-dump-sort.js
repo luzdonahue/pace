@@ -758,6 +758,7 @@ function sortReadyToConfirm(){
   // Merged rows go into a task that already has a category: only rows being added need one.
   var pending = _sortItems.filter(function(it){ return it._needsCategory && !mergeTarget(it); });
   if(!pending.length) return true;
+  buildSortList(_sortItems); // a merge target may have been finished since: its row now needs a home
   document.getElementById('ss-step-2').classList.add('hidden');
   document.getElementById('ss-step-1').classList.remove('hidden');
   var firstPick = document.querySelector('#ss-list-1 .ss-catpick');

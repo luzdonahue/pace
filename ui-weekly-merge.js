@@ -3,7 +3,7 @@ import { inferWeights } from './core-rank.js';
 // One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
 import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
-import { mergePatch, findSameTask, resolveSameTask } from './core-match.js';
+import { mergePatch, findSameTask, resolveSameTask, groupMerges } from './core-match.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -487,12 +487,21 @@ if(eqa){
     // get a category from the user first — never saved with a silent guess.
     var sheet = window._paceSortSheet;
     if(sheet && !sheet.readyToConfirm()) return;
-    var toAdd = [], merged = 0;
+    // Rows merging into an open task that is still open (checked now, not when the
+    // sheet opened: a target finished or deleted since becomes an add). Several rows
+    // into one task are merged once, with their sayings combined.
+    var toAdd = [], entries = [];
     sortItems.forEach(function(item){
       var target = sheet && sheet.mergeTarget ? sheet.mergeTarget(item) : null;
-      if(target){ applyMerge(target, item, 'dump', item._merge.via); merged++; }
+      if(target) entries.push({target: target, item: item});
       else toAdd.push(item);
     });
+    var groups = groupMerges(entries);
+    groups.forEach(function(g){
+      var vias = g.items.map(function(it){ return it._merge.via; });
+      applyMerge(g.target, g.incoming, 'dump', vias.indexOf('ai') > -1 ? 'ai' : 'match');
+    });
+    var merged = groups.length;
     var addedAt = Date.now();
     toAdd.forEach(function(item, i){
       var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};

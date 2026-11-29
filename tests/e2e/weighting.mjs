@@ -162,6 +162,70 @@ sections.keep_separate = async (browser, url) => {
   await noErrors(app, 'keep separate'); await app.ctx.close();
 };
 
+sections.same_target = async (browser, url) => {
+  console.log('== two different items that point at the same open task: two rows, nothing vanishes');
+  const app = await open(browser, url, { state: makeState({ tasks: [makeTask('Sort out the bank', { id: 'bk', category: 'admin', priority: 3, createdAt: '2026-11-10T09:00:00.000Z' })], checkins: [LOW_CI()] }), ls: { 'pace.apikey': 'sk-test' } });
+  const { page } = app;
+  await mockAnthropic(page, body => {
+    const alias = (body.messages[0].content.match(/^(t\d+): Sort out the bank$/m) || [])[1];
+    return { text: JSON.stringify({ tasks: [aiTask('Call the bank about the card', 3, alias), aiTask('Email the bank statement to my accountant', 3, alias)] }) };
+  });
+  await dumpAndSort(page, 'call the bank about the card and email the bank statement to my accountant');
+  let r = await rows(page);
+  eq(r.map(x => x.name), ['Call the bank about the card', 'Email the bank statement to my accountant'], 'both items keep their own row');
+  check(r.every(x => /Sort out the bank/.test(x.note) && x.keep), 'each row has its own merge note and its own "keep separate"');
+  await page.click('#ss-list-1 .ss-row:nth-child(2) .ss-keep-separate');
+  r = await rows(page);
+  check(!!r[0].note && !r[1].note, '"keep separate" on the second row affects only that row');
+  const done = await confirm(page);
+  check(/Added 1 task\./.test(done) && /1 task already on your list got more weight/.test(done), 'done line: ' + done);
+  const st = await S(page);
+  check(st.tasks.some(t => t.name === 'Email the bank statement to my accountant'), 'the kept-separate item is a task');
+  eq(st.tasks.find(t => t.id === 'bk').repeatCount, 2, 'the bank task merged once');
+  await noErrors(app, 'same target'); await app.ctx.close();
+};
+
+sections.absorbed_keep = async (browser, url) => {
+  console.log('== "keep separate" on a row that absorbed a second saying');
+  const app = await open(browser, url, { state: makeState({ tasks: SEED(), checkins: [LOW_CI()] }) });
+  const { page } = app;
+  await dumpAndSort(page, 'water the plants. water plants');
+  const r = await rows(page);
+  eq(r.length, 1, 'said twice: one row');
+  await page.click('#ss-list-1 .ss-row:nth-child(1) .ss-keep-separate');
+  const done = await confirm(page);
+  check(/Added 1 task\./.test(done) && !/more weight/.test(done), 'done line: ' + done);
+  const st = await S(page);
+  const plants = st.tasks.filter(t => /plants/i.test(t.name));
+  eq(plants.length, 2, 'a new plants task next to the existing one');
+  const fresh = plants.find(t => t.id !== 'wp');
+  eq(fresh.priority, 2, 'the new task was said twice: one step up');
+  const old = plants.find(t => t.id === 'wp');
+  eq([old.status, old.priority, old.repeatCount], ['someday', 3, undefined], 'the existing task is untouched');
+  await noErrors(app, 'absorbed keep'); await app.ctx.close();
+};
+
+sections.target_gone = async (browser, url) => {
+  console.log('== a merge target finished or deleted while the sheet is open becomes an add');
+  const app = await open(browser, url, { state: makeState({ tasks: SEED(), checkins: [LOW_CI()] }) });
+  const { page } = app;
+  await dumpAndSort(page, 'water the plants. call the pharmacy about my refill');
+  check((await rows(page)).every(x => x.note), 'both rows start as merges');
+  await page.evaluate(() => {
+    const s = window.Pace.store.get();
+    s.tasks = s.tasks.filter(t => t.id !== 'wp');                                       // deleted
+    const ph = s.tasks.find(t => t.id === 'ph'); ph.status = 'done'; ph.completedAt = new Date().toISOString(); // finished
+    window.Pace.store.save();
+  });
+  const done = await confirm(page);
+  check(/Added 2 tasks\./.test(done) && !/more weight/.test(done), 'done line: ' + done);
+  const st = await S(page);
+  check(st.tasks.some(t => t.name === 'Water the plants' && t.status === 'today'), 'the plants item was added');
+  check(st.tasks.some(t => t.name === 'Call the pharmacy about my refill' && t.status === 'today'), 'the pharmacy item was added');
+  eq(st.tasks.find(t => t.id === 'ph').repeatCount, undefined, 'the finished task was not touched');
+  await noErrors(app, 'target gone'); await app.ctx.close();
+};
+
 sections.quick_add = async (browser, url) => {
   console.log('== quick-add keeps its single modal, with the new matcher');
   const app = await open(browser, url, { state: makeState({ tasks: [makeTask("Call mum's doctor about the results", { id: 'md', createdAt: '2026-11-10T09:00:00.000Z' })], checkins: [LOW_CI()] }) });

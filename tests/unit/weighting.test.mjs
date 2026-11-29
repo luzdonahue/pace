@@ -269,21 +269,20 @@ test('one dump: the same task said twice becomes one, said loudly (stronger prio
   assert.equal(items[0].priority, 3, 'input not mutated');
 });
 
-test('one dump: items the AI marks as the same open task collapse too, and the first confident category wins', async () => {
-  const { collapseDuplicates } = await import('../../core-match.js');
+test('one dump: a shared same_as alias alone never joins two different items (each keeps its own row and merge)', async () => {
+  const { collapseDuplicates, prepareDumpItems } = await import('../../core-match.js');
   const by = { t1: 'pt' };
-  const out = collapseDuplicates([
+  const items = [
     { name: 'PT is overdue', priority: 3, same_as: 't1', _needsCategory: true, category: 'admin' },
     { name: 'Book physio', priority: 3, same_as: 't1', category: 'health' },
-    { name: 'Call mum', priority: 3, same_as: 't9' }, { name: 'Text Jo', priority: 3, same_as: 't9' } // unknown alias: not grouped by it
-  ], by);
-  assert.equal(out.length, 3);
-  assert.equal(out[0].priority, 2);
-  assert.equal(out[0].category, 'health');
-  assert.equal(out[0]._needsCategory, false);
+    { name: 'Call mum', priority: 3, same_as: 't9' }, { name: 'Text Jo', priority: 3, same_as: 't9' }
+  ];
+  assert.deepEqual(collapseDuplicates(items, by).map(x => x.name), ['PT is overdue', 'Book physio', 'Call mum', 'Text Jo']);
+  const out = prepareDumpItems(items, [T('pt', 3, { name: 'Book a PT appointment' })], by);
+  assert.deepEqual(out.map(x => [x.name, x._merge && x._merge.id, x.priority]), [['PT is overdue', 'pt', 3], ['Book physio', 'pt', 3], ['Call mum', null, 3], ['Text Jo', null, 3]]);
 });
 
-test('one dump: prepareDumpItems collapses, finds the open task each repeats, and joins items that repeat the same one', async () => {
+test('one dump: prepareDumpItems collapses true duplicates and finds the open task each repeats; items that only share a target stay separate rows', async () => {
   const { prepareDumpItems } = await import('../../core-match.js');
   const tasks = [T('ph', 3, { name: 'Call pharmacy — refill', notTodayUntil: '2026-11-15' }), T('wp', 4, { name: 'Water plants', status: 'someday' }), T('dn', 3, { name: 'Do the laundry', status: 'done' })];
   const out = prepareDumpItems([
@@ -295,11 +294,47 @@ test('one dump: prepareDumpItems collapses, finds the open task each repeats, an
     { name: 'ring pharmacy', priority: 2, same_as: 't1' }
   ], tasks, { t1: 'ph' });
   assert.deepEqual(out.map(x => [x.name, x._merge && x._merge.id, x._merge && x._merge.via, x.priority]), [
-    ['Call the pharmacy about my refill', 'ph', 'match', 1],
+    ['Call the pharmacy about my refill', 'ph', 'match', 3],
     ['Buy stamps', null, null, 2],
     ['water the plants', 'wp', 'match', 3],
-    ['do laundry', null, null, 3]
+    ['do laundry', null, null, 3],
+    ['ring pharmacy', 'ph', 'ai', 2]
   ]);
+});
+
+test('one dump: collapsing never drops a distinct name (property)', async () => {
+  const { collapseDuplicates, sameTask } = await import('../../core-match.js');
+  const POOL = ['Take my morning meds', 'take my evening meds', 'Take morning meds', 'Water the plants', 'water plants', 'Water the garden',
+    'Call mum', "Call mum's doctor", 'call mum', 'Email Sam about the invoice', 'Email Sam about the invoice draft', 'Email Sam invoice draft review',
+    'Plan meals for the week', 'plan meals for the weekend', 'Buy 🥛', 'Buy 🍞', 'Call 妈妈', 'Pay rent', 'pay the rent', "Don't call Dave", 'Call Dave'];
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let n = 0; n < 300; n++) {
+    const items = Array.from({ length: 2 + Math.floor(rnd() * 7) }, () => ({ name: POOL[Math.floor(rnd() * POOL.length)], priority: 1 + Math.floor(rnd() * 5), same_as: rnd() < 0.5 ? 't1' : null }));
+    const out = collapseDuplicates(items, { t1: 'x' });
+    for (const it of items) {
+      const home = out.find(o => o._names.includes(it.name));
+      assert.ok(home, 'kept: ' + it.name);
+      assert.ok(home.name === it.name || sameTask(home.name, it.name), it.name + ' shown as ' + home.name + ' only if the same task');
+    }
+    assert.equal(out.reduce((k, o) => k + o._saidTimes, 0), items.length, 'every saying counted once');
+  }
+});
+
+test('confirm: rows that merge into the same open task become one merge, with the sayings combined', async () => {
+  const { groupMerges } = await import('../../core-match.js');
+  const A = T('A', 3, { name: 'Sort out bank' }), B = T('B', 3, { name: 'Water plants' });
+  const g = groupMerges([
+    { target: A, item: { name: 'Call the bank about the card', priority: 3, why: 'fraud?', _saidTimes: 1 } },
+    { target: B, item: { name: 'water the plants', priority: 4, _saidTimes: 2 } },
+    { target: A, item: { name: 'Email bank statement', priority: 2, why: 'tax', _saidTimes: 1 } }
+  ]);
+  assert.equal(g.length, 2);
+  assert.equal(g[0].target, A);
+  assert.equal(g[0].incoming.priority, 2, 'stronger stated priority');
+  assert.equal(g[0].incoming._saidTimes, 2);
+  assert.deepEqual(g[0].incoming.whys, ['fraud?', 'tax']);
+  assert.deepEqual(g[0].incoming.names, ['Call the bank about the card', 'Email bank statement']);
+  assert.equal(g[1].incoming._saidTimes, 2);
 });
 
 /* ---------- defects found in review ---------- */

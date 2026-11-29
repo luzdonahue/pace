@@ -167,34 +167,36 @@ function resolveSameTask(item, tasks, byAlias){
 }
 
 /* ---------- one dump ----------
-   Items in one dump that are the same task (the matcher says so, or the AI gave them
-   the same valid same_as) become one item. Saying it twice counts as said loudly:
-   the stronger priority, one step up (never below 1), with the whys combined.
-   The first wording and the spoken order are kept; inputs are not changed.
-   Each result carries _saidTimes (how many items it stands for). */
+   Items in one dump become one item ONLY when the matcher says they are the same task
+   as the item that is kept (the first wording). Sharing a same_as alias, or repeating
+   the same open task, is never enough: "Call the bank about the card" and "Email the
+   bank statement" may both belong to "Sort out bank", but they are two things the
+   person said, so each keeps its own row, its own merge and its own "keep separate".
+   Saying it twice counts as said loudly: the stronger priority, one step up (never
+   below 1), with the whys combined. Spoken order is kept; inputs are not changed.
+   Each result carries _saidTimes (how many sayings it stands for), _names (every
+   wording it stands for) and _statedPriority (the strongest priority as said, before
+   the said-loudly step, which a merge into an existing task uses instead). */
 function collapseDuplicates(items, byAlias){
   var groups = [];
   (Array.isArray(items) ? items : []).forEach(function(it){
     if(!it || !it.name) return;
-    var alias = validAlias(it.same_as, byAlias);
-    var g = groups.find(function(g){
-      return (alias && g.aliases[alias]) || g.members.some(function(m){ return sameTask(m.name, it.name); });
-    });
-    if(!g){ g = { members: [], aliases: {} }; groups.push(g); }
+    var g = groups.find(function(g){ return sameTask(g.members[0].name, it.name); });
+    if(!g){ g = { members: [] }; groups.push(g); }
     g.members.push(it);
-    if(alias) g.aliases[alias] = 1;
   });
   return groups.map(function(g){ return joinItems(g.members); });
-}
-function validAlias(sa, byAlias){
-  return (typeof sa === 'string' && byAlias && Object.prototype.hasOwnProperty.call(byAlias, sa)) ? sa : null;
 }
 function joinItems(members){
   var out = Object.assign({}, members[0]);
   out._saidTimes = members.reduce(function(n, m){ return n + (m._saidTimes || 1); }, 0);
+  var names = [];
+  members.forEach(function(m){ (m._names || [m.name]).forEach(function(n){ if(names.indexOf(n) < 0) names.push(n); }); });
+  out._names = names;
+  var stated = Math.min.apply(null, members.map(function(m){ return prio(m._statedPriority != null ? m._statedPriority : m.priority); }));
+  out._statedPriority = stated;
   if(members.length < 2) return out;
-  var strongest = Math.min.apply(null, members.map(function(m){ return prio(m.priority); }));
-  out.priority = Math.max(1, strongest - 1);
+  out.priority = Math.max(1, stated - 1);
   var whys = [], seen = {};
   members.forEach(function(m){
     String(m.why || '').split(/;\s*/).forEach(function(w){
@@ -212,24 +214,41 @@ function joinItems(members){
   return out;
 }
 
-/* A dump, ready for the sort sheet: duplicates collapsed, and each item that repeats
-   an open task marked _merge = {id, via:'ai'|'match'} (merge is the default; the
-   sheet lets the person keep it separate). Two items that repeat the same open task
-   are one item too. */
+/* A dump, ready for the sort sheet: true duplicates collapsed, and each item that
+   repeats an open task marked _merge = {id, via:'ai'|'match'} (merge is the default;
+   the sheet lets the person keep it separate). Several rows may point at the same
+   open task: they stay separate rows, and confirm merges them once (groupMerges). */
 function prepareDumpItems(items, tasks, byAlias){
-  var collapsed = collapseDuplicates(items, byAlias);
-  var byTarget = {}, out = [];
-  collapsed.forEach(function(it){
+  return collapseDuplicates(items, byAlias).map(function(it){
     var hit = resolveSameTask(it, tasks, byAlias);
-    if(!hit){ out.push(Object.assign({}, it, { _merge: null })); return; }
-    var id = hit.task.id;
-    if(byTarget[id] != null){
-      var first = out[byTarget[id]];
-      out[byTarget[id]] = Object.assign(joinItems([first, it]), { _merge: first._merge });
-      return;
-    }
-    byTarget[id] = out.length;
-    out.push(Object.assign({}, it, { _merge: { id: id, via: hit.via } }));
+    return Object.assign({}, it, { _merge: hit ? { id: hit.task.id, via: hit.via } : null });
+  });
+}
+
+/* At confirm: [{target, item}] for every row being merged → one entry per open task,
+   [{target, incoming, items}], so a task repeated by several rows is merged once with
+   the sayings combined: the strongest stated priority, _saidTimes summed, every why
+   and every wording kept. */
+function groupMerges(entries){
+  var out = [], at = {};
+  (entries || []).forEach(function(e){
+    if(!e || !e.target || !e.item) return;
+    var id = e.target.id, g;
+    if(at[id] == null){ at[id] = out.length; out.push({ target: e.target, items: [] }); }
+    out[at[id]].items.push(e.item);
+  });
+  out.forEach(function(g){
+    var whys = [], names = [];
+    g.items.forEach(function(it){
+      var w = typeof it.why === 'string' ? it.why.trim() : '';
+      if(w && whys.indexOf(w) < 0) whys.push(w);
+      (it._names || [it.name]).forEach(function(n){ if(n && names.indexOf(n) < 0) names.push(n); });
+    });
+    g.incoming = {
+      priority: Math.min.apply(null, g.items.map(function(it){ return prio(it._statedPriority != null ? it._statedPriority : it.priority); })),
+      _saidTimes: g.items.reduce(function(n, it){ return n + (it._saidTimes || 1); }, 0),
+      whys: whys, names: names
+    };
   });
   return out;
 }
@@ -248,12 +267,14 @@ function mergePatch(existing, incoming, todayStr){
   var ep = prio(existing.priority), ip = prio(incoming.priority, ep);
   var notes = (Array.isArray(existing.notes) ? existing.notes : []).slice();
   notes.push('came up again · ' + todayStr);
-  var why = typeof incoming.why === 'string' ? incoming.why.trim().slice(0, 140) : '';
-  if(why){
+  var whys = Array.isArray(incoming.whys) ? incoming.whys : [incoming.why];
+  whys.forEach(function(why){
+    why = typeof why === 'string' ? why.trim().slice(0, 140) : '';
+    if(!why) return;
     var key = why.toLowerCase();
-    var known = [existing.why].concat(existing.notes || []).some(function(x){ return typeof x === 'string' && x.trim().toLowerCase() === key; });
+    var known = [existing.why].concat(notes).some(function(x){ return typeof x === 'string' && x.trim().toLowerCase() === key; });
     if(!known) notes.push(why);
-  }
+  });
   var patch = {
     priority: Math.max(1, Math.min(ep, ip) - 1),
     repeatCount: count(existing.repeatCount, 1) + 1,
@@ -267,4 +288,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, collapseDuplicates, prepareDumpItems };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, collapseDuplicates, prepareDumpItems, groupMerges };
