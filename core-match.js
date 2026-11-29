@@ -267,15 +267,20 @@ function groupMerges(entries){
 /* What a merge changes on the existing task. `incoming` is the new item as said
    ({priority, why, …}); todayStr is the local 'YYYY-MM-DD'. Returns a patch for
    store.updateTask — the task itself is not touched.
-   - priority: one step past the stronger of the two (an incoming "urgent" is never
-     weakened), never below 1
-   - repeatCount + 1 (a task never repeated counts as said once), and a dated note
+   - priority: the existing task moves up one step, or to the priority just said if
+     that is stronger (an incoming "urgent" is never weakened); never below 1. The
+     said-loudly step a dump gives a collapsed item is not counted again here.
+   - repeatCount + the number of times it was said (incoming._saidTimes, default 1;
+     a task never repeated counts as said once), and a dated note
    - a Someday task comes back to today; a "not today" pause ends (notTodayUntil: null)
    - the incoming why joins the notes when it says something new
    Energy, effort, category and name stay as they were. */
 function mergePatch(existing, incoming, todayStr){
   existing = existing || {}; incoming = incoming || {};
-  var ep = prio(existing.priority), ip = prio(incoming.priority, ep);
+  // What was said, before any said-loudly step from collapsing the dump: one confirm
+  // raises an existing task by at most one step, however many times it was said.
+  var ep = prio(existing.priority), ip = prio(incoming._statedPriority != null ? incoming._statedPriority : incoming.priority, ep);
+  var times = count(incoming._saidTimes, 1);
   var notes = (Array.isArray(existing.notes) ? existing.notes : []).slice();
   notes.push('came up again · ' + todayStr);
   var whys = Array.isArray(incoming.whys) ? incoming.whys : [incoming.why];
@@ -300,8 +305,8 @@ function mergePatch(existing, incoming, todayStr){
     notes.push('said again as: “' + n + '”');
   });
   var patch = {
-    priority: Math.max(1, Math.min(ep, ip) - 1),
-    repeatCount: count(existing.repeatCount, 1) + 1,
+    priority: Math.max(1, Math.min(ep - 1, ip)), // one step up, or the stronger priority just said
+    repeatCount: count(existing.repeatCount, 1) + times,
     notes: notes,
     notTodayUntil: null
   };

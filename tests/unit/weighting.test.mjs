@@ -68,9 +68,10 @@ test('repeats: each repeat beyond the first moves a task up by REPEAT_STEP, at m
   assert.equal(ids(order), 'loudolder');
 });
 
-test('merge arithmetic: priority goes one step past the stronger of the two, never below 1', async () => {
+test('merge arithmetic: the existing task moves up one step, or to the stronger priority just said; never below 1', async () => {
   const { mergePatch } = await import('../../core-match.js');
-  const cases = [[3, 3, 2], [3, 1, 1], [1, 3, 1], [2, 4, 1], [4, 2, 1], [5, 5, 4], [3, undefined, 2]];
+  // [existing, incoming as said, result]: at most one step for the repeat itself; an incoming urgent is never weakened
+  const cases = [[3, 3, 2], [3, 1, 1], [1, 3, 1], [2, 4, 1], [4, 2, 2], [5, 5, 4], [3, undefined, 2], [4, 3, 3]];
   for (const [ex, inc, want] of cases) assert.equal(mergePatch(T('e', ex), { priority: inc }, DAY).priority, want, ex + '+' + inc);
 });
 
@@ -357,6 +358,23 @@ test('confirm: rows that merge into the same open task become one merge, with th
   assert.deepEqual(g[0].incoming.whys, ['fraud?', 'tax']);
   assert.deepEqual(g[0].incoming.names, ['Call the bank about the card', 'Email bank statement']);
   assert.equal(g[1].incoming._saidTimes, 2);
+});
+
+test('no double counting: an open task said twice in one dump moves up one step, and its repeat count by two', async () => {
+  const { prepareDumpItems, mergePatch, groupMerges } = await import('../../core-match.js');
+  const ex = T('A', 3, { name: 'Call the bank' });
+  const rows = prepareDumpItems([{ name: 'Call the bank', priority: 3 }, { name: 'call bank', priority: 3 }, { name: 'the bank, call it', priority: 3 }], [ex], null);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].priority, 2, 'as a new task it would be said loudly');
+  const p = mergePatch(ex, rows[0], DAY);
+  assert.equal(p.priority, 2, 'one confirm: at most one step (was 3 → 1)');
+  assert.equal(p.repeatCount, 4, 'said three more times');
+  // the same through groupMerges, with two rows into one target
+  const g = groupMerges([{ target: ex, item: rows[0] }, { target: ex, item: { name: 'Ring the bank', priority: 3, _saidTimes: 1 } }]);
+  const p2 = mergePatch(ex, g[0].incoming, DAY);
+  assert.deepEqual([p2.priority, p2.repeatCount], [2, 5]);
+  // a new task said twice still gets its one-step bump
+  assert.equal(prepareDumpItems([{ name: 'Buy stamps', priority: 3 }, { name: 'buy stamps', priority: 3 }], [], null)[0].priority, 2);
 });
 
 /* ---------- defects found in review ---------- */

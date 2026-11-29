@@ -584,6 +584,7 @@ function buildEditList(items){
       wRow.querySelectorAll('.w').forEach(function(b){ b.classList.remove('on'); }); btn.classList.add('on');
       var wVal = btn.dataset.w;
       items[i].priority = wVal==='urgent'?1:wVal==='high'?2:wVal==='med'?3:wVal==='low'?4:5;
+      delete items[i]._statedPriority; // the person's own choice is what a merge uses now
     });
     el.appendChild(row);
   });
