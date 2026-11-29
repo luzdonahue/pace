@@ -159,11 +159,19 @@ function resolveSameTask(item, tasks, byAlias){
   if(typeof sa === 'string' && byAlias && Object.prototype.hasOwnProperty.call(byAlias, sa)){
     var id = byAlias[sa];
     var t = (tasks || []).find(function(x){ return x && x.id === id; });
-    if(isOpen(t)) return { task: t, via: 'ai' };
+    // With no content word in common the model may be guessing: only a suggestion,
+    // shown with merge not selected (when unsure, keep it as its own task).
+    if(isOpen(t)) return { task: t, via: 'ai', suggested: !sharesWord(item, t.name) };
     if(t) return null; // the model was sure, but that task has been finished since: keep the item as new
   }
   var m = findSameTask(item, tasks);
   return m ? { task: m, via: 'match' } : null;
+}
+
+function sharesWord(item, name){
+  var mine = {}; contentWords(name).forEach(function(w){ mine[w.replace(/'s$/, '')] = 1; });
+  var said = (item && item._names) || [item && (item.name || item.title)];
+  return said.some(function(n){ return contentWords(n).some(function(w){ return mine[w.replace(/'s$/, '')]; }); });
 }
 
 /* ---------- one dump ----------
@@ -221,7 +229,10 @@ function joinItems(members){
 function prepareDumpItems(items, tasks, byAlias){
   return collapseDuplicates(items, byAlias).map(function(it){
     var hit = resolveSameTask(it, tasks, byAlias);
-    return Object.assign({}, it, { _merge: hit ? { id: hit.task.id, via: hit.via } : null });
+    if(!hit) return Object.assign({}, it, { _merge: null });
+    var m = { id: hit.task.id, via: hit.via };
+    if(hit.via === 'ai') m.suggested = !!hit.suggested;
+    return Object.assign({}, it, { _merge: m, _keepSeparate: !!hit.suggested });
   });
 }
 

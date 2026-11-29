@@ -552,8 +552,10 @@ function buildSortList(items){
     }
     if(matched && item._keepSeparate){
       var back = document.createElement('button'); back.type='button'; back.className='ss-merge-toggle ss-merge-again';
-      back.innerHTML = 'it’s the same as “'+escHtml(matched.name)+'” — merge it';
-      back.addEventListener('click', function(){ item._keepSeparate = false; buildSortList(items); });
+      back.innerHTML = item._merge.suggested && !item._mergeChosen
+        ? 'Is this the same as “'+escHtml(matched.name)+'”? — merge it' // the AI's guess with no word in common: not selected
+        : 'it’s the same as “'+escHtml(matched.name)+'” — merge it';
+      back.addEventListener('click', function(){ item._keepSeparate = false; item._mergeChosen = true; buildSortList(items); });
       row.appendChild(back);
     }
     el.appendChild(row);

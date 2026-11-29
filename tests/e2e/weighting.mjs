@@ -226,6 +226,28 @@ sections.target_gone = async (browser, url) => {
   await noErrors(app, 'target gone'); await app.ctx.close();
 };
 
+sections.ai_suggestion = async (browser, url) => {
+  console.log('== same_as with no word in common: a suggestion, merge not selected');
+  const app = await open(browser, url, { state: makeState({ tasks: SEED(), checkins: [LOW_CI()] }), ls: { 'pace.apikey': 'sk-test' } });
+  const { page } = app;
+  await mockAnthropic(page, body => {
+    const alias = (body.messages[0].content.match(/^(t\d+): Call pharmacy — refill$/m) || [])[1];
+    return { text: JSON.stringify({ tasks: [aiTask('Renew prescription', 3, alias), aiTask('Water the garden', 3, alias)] }) };
+  });
+  await dumpAndSort(page, 'renew prescription and water the garden');
+  const txt = await page.$$eval('#ss-list-1 .ss-row', els => els.map(e => e.textContent));
+  check(txt.every(t => /Is this the same as “Call pharmacy — refill”\? — merge it/.test(t)), 'both rows ask, with merge not selected');
+  check((await rows(page)).every(x => !x.note), 'no "already on your list" line until chosen');
+  await page.click('#ss-list-1 .ss-row:nth-child(1) .ss-merge-again');
+  check(/Call pharmacy — refill/.test((await rows(page))[0].note), 'choosing "merge it" makes it a merge row');
+  const done = await confirm(page);
+  check(/Added 1 task\./.test(done) && /1 task already on your list got more weight/.test(done), 'done line: ' + done);
+  const st = await S(page);
+  check(st.tasks.some(t => t.name === 'Water the garden'), 'the unchosen suggestion was added as its own task');
+  eq(st.tasks.find(t => t.id === 'ph').repeatCount, 2, 'the chosen one merged');
+  await noErrors(app, 'ai suggestion'); await app.ctx.close();
+};
+
 sections.quick_add = async (browser, url) => {
   console.log('== quick-add keeps its single modal, with the new matcher');
   const app = await open(browser, url, { state: makeState({ tasks: [makeTask("Call mum's doctor about the results", { id: 'md', createdAt: '2026-11-10T09:00:00.000Z' })], checkins: [LOW_CI()] }) });
