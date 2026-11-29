@@ -213,13 +213,17 @@ function arrangeSets(scored, todayStr){
    Returns {priority:1-5, energy:'body'|'mind'|'both', capacity:'low'|'med'|'high'}. */
 var RX = {
   urgent:  /\b(urgent(ly)?|asap|a\.s\.a\.p|emergency|immediately|right away|right now|overdue|past due|final notice|critical)\b/,
-  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|must|have to|need to make sure|important|don'?t forget|can'?t forget)\b/,
+  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|important|don'?t forget|can'?t forget)\b/,
   later:   /\b(someday|some day|eventually|whenever|no rush|not urgent|at some point|one day|low priority|if i have time|when i get a chance|would be nice|no hurry|sometime)\b/,
   body:    /\b(clean|cleaning|laundry|dishes|wash|vacuum|mop|sweep|tidy|declutter|garden|gardening|water the|weed|mow|walk|run|exercise|stretch|yoga|gym|shower|bath|cook|cooking|bake|groceries|grocery|shop|shopping|errand|errands|pick up|drop off|carry|lift|move the|drive|post office|take out|trash|bins|repair|fix the|paint the|change the sheets|make the bed)\b/,
   mind:    /\b(email|e-mail|write|read|reply|respond|text|message|plan|research|budget|tax|taxes|form|forms|fill out|password|passwords|spreadsheet|review|decide|study|report|invoice|bill|bills|pay|book|schedule|calendar|apply|application|update|call|phone|ring|look up|figure out|learn|draft|edit|proposal|audit|bank|account)\b/,
   big:     /\b(deep clean|whole|entire|all the|everything|project|taxes|tax return|move house|moving|renovate|overhaul|declutter|organi[sz]e|sort out|audit|finish the|thesis|report|proposal|application|spring clean|garage|attic)\b/,
   small:   /\b(quick|quickly|just|tiny|small|text|reply|call|refill|water the|take (my )?(meds|medication|pills)|pay the|book|order|check|send|confirm|cancel|rsvp|sign|5 ?min(ute)?s?|five minutes)\b/
 };
+/* Speech is full of "have to", "must", "need to", "need to make sure": they are how
+   people talk, not urgency, so they never raise priority. Real urgency still does:
+   dates and deadlines, today/tonight/tomorrow, "asap", "really need", "important",
+   "don't forget", "overdue". */
 function inferWeights(text){
   var t = ' ' + String(text || '').toLowerCase().replace(/[’']/g, "'") + ' ';
   var priority = 3;

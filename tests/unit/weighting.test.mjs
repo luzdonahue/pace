@@ -291,3 +291,14 @@ test('pain day: low-effort health and self-care tasks are the kind choice — re
   const fog = ctx({ checkin: { date: DAY, energy: 5, pain: 2, focus: 2 } });
   assert.equal(scoreTask(T('m', 2, { energy: 'mind', capacity: 'low', category: 'health' }), fog).parts.energy, W.ENERGY_HIT, 'a foggy day is unchanged');
 });
+
+test('inferWeights: filler ("have to", "must", "need to") never raises priority; real urgency still does', async () => {
+  const { inferWeights } = await import('../../core-rank.js');
+  const plain = inferWeights('do the laundry');
+  for (const s of ['I have to do the laundry', 'I need to do the laundry', 'do the laundry', 'I must do the laundry', 'I need to make sure I do the laundry'])
+    assert.deepEqual(inferWeights(s), plain, s);
+  for (const [s, p] of [['I really need to do the laundry', 2], ['do the laundry today', 2], ['do the laundry tonight', 2], ['do the laundry tomorrow', 2],
+                        ["don't forget the laundry", 2], ['important: do the laundry', 2], ['laundry by Friday', 2], ['laundry deadline', 2],
+                        ['do the laundry asap', 1], ['the laundry is overdue', 1]])
+    assert.equal(inferWeights(s).priority, p, s);
+});
