@@ -7,11 +7,14 @@
 // scriptable fake, the voice library is routed to a fake module, and the AI API is mocked.
 process.env.TZ = 'America/Los_Angeles'; // node and the browser agree on the local day
 import fs from 'node:fs'; import path from 'node:path';
-import { serve, launch, makeState, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
+import { serve, launch, makeState as baseMakeState, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
 
 const TZ = 'America/Los_Angeles';
 const T0 = '2026-11-14T10:00:00-08:00';          // a Saturday morning in Los Angeles
 const DAY = '2026-11-14', NEXT = '2026-11-15', PREV = '2026-11-13';
+// The page clock is pinned to T0, so the state's day stamps must be too: the helper's
+// default (the machine's real date) only matched T0 on the day these tests were written.
+const makeState = (over = {}, opts) => baseMakeState(Object.assign({ lastCheckinDate: DAY, lastActiveDate: DAY }, over), opts);
 const PHONE = { width: 390, height: 844 };
 const SHOTS = process.env.SHOTS ? path.resolve(ROOT, '..', 'pace-qa-shots') : null;
 if(SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
