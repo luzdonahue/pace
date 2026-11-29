@@ -44,6 +44,8 @@ var W = {
   ENERGY_HIT:       0.35, // the kind of task today is hard on (body when pain is loud, mind when foggy) moves down this much
   ENERGY_RELIEF:    0.15, // the other kind moves up this much, because it is the kinder choice today
   ENERGY_BOTH:      0.15, // 'both' tasks move down this much for each side that is limiting
+  CARE_CATS:        ['health','selfcare'], // a LOW-effort task in one of these (meds, a rest window) is the kind choice on a
+                          // pain day: it gets the relief instead of the body penalty
   LIMIT_ALONE:      0.5,  // with no check-in today, the standing main challenge applies at this share of full strength
   LIMIT_REINFORCE:  0.25, // with a check-in, a limiting side that matches the main challenge counts this much extra
   FOCUS_BONUS:      0.6,  // a task in today's focus category moves up this much (unchanged from before)
@@ -128,7 +130,13 @@ function scoreTask(task, ctx){
   var lim = limits(ctx);
   var en = task && task.energy; if(en !== 'body' && en !== 'mind') en = 'both';
   var energy = 0;
-  if(en === 'body') energy = lim.body * W.ENERGY_HIT - lim.mind * W.ENERGY_RELIEF;
+  var care = task && task.capacity === 'low' && W.CARE_CATS.indexOf(task.category) > -1;
+  if(care && lim.body){
+    // Care on a pain day: the body side is relief, not a penalty; the mind side is unchanged.
+    energy = -lim.body * W.ENERGY_RELIEF + (en === 'mind' ? 0 : en === 'body' ? -lim.mind * W.ENERGY_RELIEF : lim.mind * W.ENERGY_BOTH)
+           + (en === 'mind' ? lim.mind * W.ENERGY_HIT : 0);
+  }
+  else if(en === 'body') energy = lim.body * W.ENERGY_HIT - lim.mind * W.ENERGY_RELIEF;
   else if(en === 'mind') energy = lim.mind * W.ENERGY_HIT - lim.body * W.ENERGY_RELIEF;
   else energy = (lim.body + lim.mind) * W.ENERGY_BOTH;
 

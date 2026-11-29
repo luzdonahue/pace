@@ -71,7 +71,8 @@ test('effort fit: over-capacity moves down per step; fits move up on low/med day
 });
 
 test('energy-type fit: pain high, focus low, both', () => {
-  const e = (energy, ci, lf = null) => scoreTask(T('X', 3, energy, 'low', 'health'), ctx({ checkin: ci, limitFactor: lf })).parts.energy;
+  const e = (energy, ci, lf = null) => scoreTask(T('X', 3, energy, 'low', 'admin'), // admin: low-effort health/self-care is the pain-day exception (weighting.test)
+     ctx({ checkin: ci, limitFactor: lf })).parts.energy;
   // pain high only
   assert.ok(e('body', CI.pain) > 0 && e('mind', CI.pain) < 0 && e('both', CI.pain) > 0);
   assert.ok(e('both', CI.pain) < e('body', CI.pain), "'both' moves down only slightly");

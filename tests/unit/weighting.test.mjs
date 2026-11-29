@@ -270,3 +270,24 @@ test('one dump: prepareDumpItems collapses, finds the open task each repeats, an
     ['do laundry', null, null, 3]
   ]);
 });
+
+/* ---------- defects found in review ---------- */
+test('pain day: low-effort health and self-care tasks are the kind choice — relief, not the body penalty', () => {
+  const pain = { date: DAY, energy: 3, pain: 8, focus: 6 };
+  const probe = [
+    T('Email landlord', 2, { energy: 'mind', capacity: 'low', category: 'admin' }),
+    T('Take evening meds', 2, { energy: 'body', capacity: 'low', category: 'health' }),
+    T('Rest window', 2, { energy: 'body', capacity: 'low', category: 'selfcare' })
+  ];
+  for (const limitFactor of [null, 'body']) {
+    const c = ctx({ checkin: pain, limitFactor });
+    assert.deepEqual(rankTasks(probe, c).map(t => t.id), ['Take evening meds', 'Rest window', 'Email landlord'], 'limitFactor ' + limitFactor);
+    assert.ok(scoreTask(probe[1], c).parts.energy < 0, 'meds get relief');
+  }
+  // only low effort, only health/self-care, only the body side
+  const c = ctx({ checkin: pain });
+  assert.ok(scoreTask(T('Physio exercises', 2, { energy: 'body', capacity: 'med', category: 'health' }), c).parts.energy > 0, 'a medium-effort body task still counts as hard on a pain day');
+  assert.ok(scoreTask(T('Carry the bins', 2, { energy: 'body', capacity: 'low', category: 'home' }), c).parts.energy > 0, 'a low-effort chore still counts as hard');
+  const fog = ctx({ checkin: { date: DAY, energy: 5, pain: 2, focus: 2 } });
+  assert.equal(scoreTask(T('m', 2, { energy: 'mind', capacity: 'low', category: 'health' }), fog).parts.energy, W.ENERGY_HIT, 'a foggy day is unchanged');
+});
