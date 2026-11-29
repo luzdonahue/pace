@@ -9,12 +9,16 @@ store.load();
 
 /* ===== ROUTER ===== */
 function showScreen(name){
+  store.flush(); // leaving a screen: save anything just typed
   document.querySelectorAll('[data-screen]').forEach(function(s){ s.classList.remove('active'); });
   var target = document.querySelector('[data-screen="'+name+'"]');
   if(target){ target.classList.add('active'); }
   window.closeDrawer(); // SEAM: closeDrawer lives in ui-today.js; window.closeDrawer is set in ui-dump-sort.js INIT block
 }
 window.showScreen = showScreen;
+// Leaving the app (switching away, locking the phone, closing the tab): save anything just typed.
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'hidden') store.flush(); });
+window.addEventListener('pagehide', function(){ store.flush(); });
 
 /* ===== TAB BAR ===== */
 document.addEventListener('click', function(e){

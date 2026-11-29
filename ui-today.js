@@ -465,6 +465,7 @@ function openDrawer(taskId){
 }
 
 function closeDrawer(){
+  store.flush(); // anything just typed in the drawer is saved now
   _openTaskId = null;
   var scrim = document.getElementById('dr-scrim');
   var drawer = document.getElementById('drawer');
@@ -526,8 +527,9 @@ document.querySelectorAll('[data-type]').forEach(function(p){
 
 document.getElementById('dr-why').addEventListener('input', function(){
   if(!_openTaskId) return;
-  store.updateTask(_openTaskId, {why:this.value});
+  store.updateTaskSoon(_openTaskId, {why:this.value}); // saved shortly after typing stops; flushed on blur/close
 });
+document.getElementById('dr-why').addEventListener('blur', function(){ store.flush(); });
 
 document.getElementById('dr-note-input').addEventListener('keydown', function(e){
   if(e.key!=='Enter') return;

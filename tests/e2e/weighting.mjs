@@ -249,6 +249,57 @@ sections.sort_skip = async (browser, url) => {
   await noErrors(app, 'sort skip'); await app.ctx.close();
 };
 
+sections.typing = async (browser, url) => {
+  console.log('== typing in the drawer: saves are batched, and nothing typed is ever lost');
+  const why = 'because the pharmacy shuts at six';
+  const typeAndCount = async (page, sel) => page.evaluate(async ({ sel, why }) => {
+    const st = window.Pace.store; let n = 0; const orig = st.save; st.save = function(){ n++; return orig.apply(this, arguments); };
+    const el = document.querySelector(sel);
+    for(let i = 1; i <= why.length; i++){ el.value = why.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); }
+    st.save = orig; return n;
+  }, { sel, why });
+  const app = await open(browser, url, { state: makeState({ tasks: [makeTask('Call the pharmacy', { id: 'ph' })] }) });
+  const { page } = app;
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('pace.state.v1')).tasks[0].why);
+  // 1) close right away
+  await page.evaluate(() => window.Pace.openDrawer('ph'));
+  const saves = await typeAndCount(page, '#dr-why');
+  check(saves <= 1, why.length + ' keystrokes, ' + saves + ' saves while typing (was one per keystroke)');
+  await page.click('#dr-close');
+  eq(await stored(), why, 'closing the drawer straight away keeps every character');
+  await page.reload(); await ready(page);
+  eq((await S(page)).tasks[0].why, why, 'and it is still there after a reload');
+  // 2) switching screen, page hidden, pagehide: each flushes
+  for(const [label, leave] of [
+    ['screen change', () => page.evaluate(() => window.Pace.showScreen('dump'))],
+    ['page hidden', () => page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); })],
+    ['pagehide', () => page.evaluate(() => window.dispatchEvent(new Event('pagehide')))],
+    ['blur', () => page.evaluate(() => document.getElementById('dr-why').dispatchEvent(new Event('blur')))]
+  ]){
+    await page.evaluate(() => { window.Pace.showScreen('today'); window.Pace.openDrawer('ph'); });
+    await page.evaluate(label => { const el = document.getElementById('dr-why'); el.value = 'typed then ' + label; el.dispatchEvent(new Event('input', { bubbles: true })); }, label);
+    await leave();
+    eq(await stored(), 'typed then ' + label, label + ': saved at once');
+  }
+  // and with the drawer left open, it saves on its own shortly after typing stops
+  await page.evaluate(() => { window.Pace.showScreen('today'); window.Pace.openDrawer('ph'); const el = document.getElementById('dr-why'); el.value = 'left open'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  check(await stored() !== 'left open', 'not saved on the keystroke itself');
+  await page.clock.runFor(450);
+  eq(await stored(), 'left open', 'saved about 400 ms after the last keystroke');
+  await page.click('#dr-close');
+  // 3) the profile fields in Settings
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); window.Pace.showScreen('categories'); });
+  const nSaves = await typeAndCount(page, '#prof-name-input');
+  check(nSaves <= 1, 'profile name: ' + nSaves + ' saves while typing');
+  await page.evaluate(() => window.Pace.showScreen('today'));
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('pace.state.v1')).profile.name), why, 'profile name kept on leaving Settings');
+  await page.evaluate(() => window.Pace.showScreen('categories'));
+  await page.evaluate(() => { const el = document.getElementById('prof-intention'); el.value = 'gentle days'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('pace.state.v1')).profile.intention), 'gentle days', 'intention kept on pagehide');
+  await noErrors(app, 'typing'); await app.ctx.close();
+};
+
 /* ---------- run ---------- */
 const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
 const srv = await serve(); const browser = await launch();

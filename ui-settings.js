@@ -24,16 +24,18 @@ if(nameInput){
     if(!state.profile) state.profile={};
     state.profile.name = this.value;
     if(avatarCircle) avatarCircle.textContent = this.value ? this.value[0].toUpperCase() : '?';
-    store.save();
+    store.saveSoon(); // saved shortly after typing stops; flushed on blur and on leaving
   });
+  nameInput.addEventListener('blur', function(){ store.flush(); });
 }
 if(intentInput){
   intentInput.addEventListener('input', function(){
     var state = store.get();
     if(!state.profile) state.profile={};
     state.profile.intention = this.value;
-    store.save();
+    store.saveSoon();
   });
+  intentInput.addEventListener('blur', function(){ store.flush(); });
 }
 
 // Category drag-to-reorder

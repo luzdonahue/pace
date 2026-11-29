@@ -277,6 +277,7 @@ function migrateLegacyDays(s, now){
   s.dayConvention = 'local';
 }
 
+var SAVE_SOON_MS = 400; // typing: save this long after the last keystroke
 var store = {
   _state: null,
   load: function(){
@@ -313,10 +314,25 @@ var store = {
     return this._state;
   },
   save: function(){
+    if(this._soon){ clearTimeout(this._soon); this._soon = null; } // a full save covers a pending one
     storageAdapter.write(this._state); // write-through: localStorage + IndexedDB; failures fire onPersistError
   },
+  /* Typing: a save writes the whole state (slow on a big account), so text fields
+     change the state in memory at once and save SAVE_SOON_MS after the last
+     keystroke. flush() saves a pending change now: called on blur, drawer close,
+     screen change, page hidden and pagehide, so nothing typed is ever lost. */
+  _soon: null,
+  saveSoon: function(){
+    var self = this;
+    if(this._soon) clearTimeout(this._soon);
+    this._soon = setTimeout(function(){ self._soon = null; self.save(); }, SAVE_SOON_MS);
+  },
+  flush: function(){ if(this._soon) this.save(); },
   get: function(){ return this._state; },
-  updateTask: function(id, patch){
+  updateTask: function(id, patch){ if(this._patchTask(id, patch)) this.save(); },
+  /* The same change, saved a moment later (for text typed into a field). */
+  updateTaskSoon: function(id, patch){ if(this._patchTask(id, patch)) this.saveSoon(); },
+  _patchTask: function(id, patch){
     var t = this._state.tasks.find(function(x){return x.id===id;});
     if(t){
       // An explicit move (to Today, Someday or done) ends a "not today" pause.
@@ -329,8 +345,10 @@ var store = {
       if(patch && 'notTodayUntil' in patch && patch.notTodayUntil == null){
         delete t.notTodayUntil; patch = Object.assign({}, patch); delete patch.notTodayUntil;
       }
-      Object.assign(t, patch); this.save();
+      Object.assign(t, patch);
+      return true;
     }
+    return false;
   },
   /* "Not today": hide the task until tomorrow (local day), count the punt,
      move it to the end of the list. Status stays 'today'; isOnPlate() hides it
