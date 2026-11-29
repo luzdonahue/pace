@@ -325,6 +325,10 @@ var store = {
       // the stale "lower" nudge, a merge) ends any manual order: that order was made
       // inside the old band and means nothing in the new one.
       if(patch && 'priority' in patch && patch.priority !== t.priority){ delete t.nudge; delete t.rank; delete t.rankDay; }
+      // notTodayUntil: null (or undefined) in a patch means "end the pause": remove it.
+      if(patch && 'notTodayUntil' in patch && patch.notTodayUntil == null){
+        delete t.notTodayUntil; patch = Object.assign({}, patch); delete patch.notTodayUntil;
+      }
       Object.assign(t, patch); this.save();
     }
   },

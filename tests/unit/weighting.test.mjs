@@ -51,3 +51,41 @@ test('avoidance: a new day is not an avoidance (rollover leaves the count alone)
   assert.equal(out[0].puntCount, 2);
   assert.equal(out[1].puntCount, undefined);
 });
+
+/* ---------- rule 4: repeats ---------- */
+test('repeats: each repeat beyond the first moves a task up by REPEAT_STEP, at most REPEAT_MAX', () => {
+  assert.equal(W.REPEAT_STEP, 0.1);
+  assert.equal(W.REPEAT_MAX, 3);
+  const c = ctx();
+  const base = scoreTask(T('a', 1), c);
+  assert.equal(base.parts.repeat, 0);
+  assert.equal(scoreTask(T('a', 1, { repeatCount: 1 }), c).parts.repeat, 0, 'said once is not a repeat');
+  assert.equal(scoreTask(T('a', 1, { repeatCount: 2 }), c).parts.repeat, -0.1);
+  assert.equal(scoreTask(T('a', 1, { repeatCount: 4 }), c).parts.repeat, -0.3);
+  assert.equal(scoreTask(T('a', 1, { repeatCount: 9 }), c).parts.repeat, -0.3, 'capped');
+  // a priority-1 task that keeps coming up still sorts ahead of other priority-1 tasks
+  const order = rankTasks([T('older', 1, { createdAt: '2026-10-01T00:00:00Z' }), T('loud', 1, { repeatCount: 3 })], c);
+  assert.equal(ids(order), 'loudolder');
+});
+
+test('merge arithmetic: priority goes one step past the stronger of the two, never below 1', async () => {
+  const { mergePatch } = await import('../../core-match.js');
+  const cases = [[3, 3, 2], [3, 1, 1], [1, 3, 1], [2, 4, 1], [4, 2, 1], [5, 5, 4], [3, undefined, 2]];
+  for (const [ex, inc, want] of cases) assert.equal(mergePatch(T('e', ex), { priority: inc }, DAY).priority, want, ex + '+' + inc);
+});
+
+test('merge arithmetic: counts the repeat, notes it, brings it back, keeps energy and effort', async () => {
+  const { mergePatch } = await import('../../core-match.js');
+  const ex = T('e', 3, { status: 'someday', notTodayUntil: '2026-11-15', energy: 'body', capacity: 'high', why: 'almost out', notes: ['n1'] });
+  const p = mergePatch(ex, { priority: 3, energy: 'mind', capacity: 'low', why: 'pharmacy closes at 6' }, DAY);
+  assert.equal(p.repeatCount, 2);
+  assert.equal(p.status, 'today', 'Someday comes back to today');
+  assert.ok('notTodayUntil' in p && p.notTodayUntil == null, 'ends a not-today pause');
+  assert.deepEqual(p.notes, ['n1', 'came up again · ' + DAY, 'pharmacy closes at 6']);
+  assert.ok(!('energy' in p) && !('capacity' in p) && !('category' in p) && !('name' in p), 'existing weights kept');
+  assert.equal(ex.notes.length, 1, 'does not mutate the task');
+  // the same why again, an empty why, or one already in the notes adds nothing more
+  for (const why of ['almost out', '  ', '', 'N1']) assert.deepEqual(mergePatch(ex, { why }, DAY).notes, ['n1', 'came up again · ' + DAY], JSON.stringify(why));
+  assert.equal(mergePatch(T('e', 2, { repeatCount: 3 }), {}, DAY).repeatCount, 4);
+  assert.ok(!('status' in mergePatch(T('e', 2), {}, DAY)), 'a today task keeps its status');
+});

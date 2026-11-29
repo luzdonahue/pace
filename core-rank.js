@@ -13,6 +13,9 @@
                focus bonus      today's focus category moves up
                avoidance        each time it was avoided ("not today", skipped in Sort,
                                 an important one swiped to later) it moves up a little
+               repeats          each time it came up again in a dump and was merged,
+                                it moves up a little (so a priority-1 task that keeps
+                                coming up still sorts ahead of other priority-1 tasks)
                category nudge   the user's category order, a tiny tie-breaker
    Nothing else is added to the score — not even a manual move — so whatever the
    inputs, a task's score stays inside its own band's reach (priority ± ADJ_CAP).
@@ -47,6 +50,8 @@ var W = {
   CAT_STEP:         0.04, // each place lower in the category order moves a task down this much (unchanged)
   AVOID_STEP:       0.15, // each time a task was avoided ("not today", skipped or swiped to later in Sort) it moves up this much
   AVOID_MAX:        4,    // avoidances counted at most this many, so a long-dodged task gets heavier but never shouts over everything
+  REPEAT_STEP:      0.1,  // each time a task came up again (beyond the first time it was said) it moves up this much
+  REPEAT_MAX:       3,    // repeats counted at most this many
   ADJ_KNEE:         0.6,  // fit adjustments up to this size count in full (so the old focus/category values are exact)
   ADJ_CAP:          0.95  // beyond the knee they are squeezed smoothly toward this and never reach it, so a task
                           // crosses at most one priority band, and two big adjustments still keep their order
@@ -103,7 +108,7 @@ function limits(ctx){
 /* A stored count as a whole number >= 0 (bad or missing values count as 0). */
 function count(v){ v = Number(v); return (isFinite(v) && v > 0) ? Math.floor(v) : 0; }
 
-/* Score one task. Returns {score, parts:{priority, effort, energy, focus, avoid, category, adjust, capped}}. */
+/* Score one task. Returns {score, parts:{priority, effort, energy, focus, avoid, repeat, category, adjust, capped}}. */
 function scoreTask(task, ctx){
   ctx = ctx || {};
   var p = prio(task);
@@ -136,12 +141,15 @@ function scoreTask(task, ctx){
   // Avoidance: in proportion to how often it was avoided, up to AVOID_MAX times.
   var avoid = -W.AVOID_STEP * Math.min(count(task && task.puntCount), W.AVOID_MAX);
 
-  var raw = effort + energy + focus + avoid + category;
+  // Repeats: said again (and merged) — repeatCount counts the first time too.
+  var repeat = -W.REPEAT_STEP * Math.min(Math.max(count(task && task.repeatCount) - 1, 0), W.REPEAT_MAX);
+
+  var raw = effort + energy + focus + avoid + repeat + category;
   var adjust = squeeze(raw);
   return {
     score: round4(p + adjust),
     parts: { priority: p, effort: round4(effort), energy: round4(energy), focus: round4(focus),
-             avoid: round4(avoid) || 0, category: round4(category), adjust: round4(adjust), capped: adjust !== raw }
+             avoid: round4(avoid) || 0, repeat: round4(repeat) || 0, category: round4(category), adjust: round4(adjust), capped: adjust !== raw }
   };
 }
 

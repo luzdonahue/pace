@@ -3,6 +3,7 @@ import { inferWeights } from './core-rank.js';
 // One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
 import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
+import { mergePatch } from './core-match.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -445,8 +446,20 @@ document.getElementById('merge-btn-cancel').addEventListener('click', function()
   if(_mergeResolve){ _mergeResolve('cancel'); _mergeResolve=null; }
 });
 
+/* --- Apply one merge (owner's rule 4): the existing task gains weight, see mergePatch.
+   The event carries no task text, like every other event. --- */
+function applyMerge(existing, incoming, source, via){
+  var wasSomeday = existing.status === 'someday';
+  var wasPaused = !!(existing.notTodayUntil && existing.notTodayUntil > localDateStr());
+  var patch = mergePatch(existing, incoming, localDateStr());
+  store.updateTask(existing.id, patch);
+  store.logEvent('task_merged', {source:source, via:via, priority:patch.priority, repeatCount:patch.repeatCount, fromSomeday:wasSomeday, wasPaused:wasPaused, checkinLevel:store._checkinLevel()});
+  return patch;
+}
+window._paceApplyMerge = applyMerge;
+
 /* --- Core add-with-merge --- */
-function addTaskWithMerge(taskObj, onDone){
+function addTaskWithMerge(taskObj, onDone, opts){
   var state = store.get();
   var existing = similarTask(taskObj.name, state.tasks);
   if(!existing){
@@ -457,17 +470,7 @@ function addTaskWithMerge(taskObj, onDone){
   }
   showMergeModal(taskObj.name, existing).then(function(choice){
     if(choice === 'merge'){
-      var today = localDateStr();
-      var updates = {
-        priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1,
-        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
-      };
-      if(existing.status === 'someday') updates.status = 'today';
-      var notes = (existing.notes||[]).slice();
-      notes.push('came up again · '+today);
-      updates.notes = notes;
-      store.updateTask(existing.id, updates);
+      applyMerge(existing, taskObj, opts && opts.source || 'manual', 'match');
       showToast('Merged — it’s moved up a little');
     } else if(choice === 'keep'){
       store.addTask(taskObj);
@@ -517,17 +520,7 @@ function runMergeQueue(items, idx, added, done){
   }
   showMergeModal(item.name, existing).then(function(choice){
     if(choice === 'merge'){
-      var today = localDateStr();
-      var updates = {
-        priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1,
-        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
-      };
-      if(existing.status==='someday') updates.status='today';
-      var notes = (existing.notes||[]).slice();
-      notes.push('came up again · '+today);
-      updates.notes=notes;
-      store.updateTask(existing.id, updates);
+      applyMerge(existing, item, 'dump', 'match');
       showToast('Merged — it’s moved up a little');
     } else if(choice==='keep'){
       added.push(item);
