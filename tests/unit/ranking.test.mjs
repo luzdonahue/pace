@@ -115,13 +115,15 @@ test('no check-in and no challenge reduces exactly to the old priority + focus +
   }
 });
 
-test('guard rail: a task never crosses more than one priority band, whatever the day, the manual moves or the saved nudges', () => {
+test('guard rail: a task never crosses more than one priority band, whatever the day, the manual moves, the saved nudges, avoidances or repeats', () => {
   const rnd = mulberry(42);
   for (let n = 0; n < 300; n++) {
     const tasks = randomTasks(rnd, 10).map(t => {
       if (rnd() < 0.5) t.nudge = (rnd() * 8 - 4);                                 // old saved nudges, any size
       if (rnd() < 0.4) { t.rank = Math.floor(rnd() * 10); t.rankDay = rnd() < 0.7 ? DAY : YESTERDAY; }
       if (rnd() < 0.3) { t.groupId = 'g' + Math.floor(rnd() * 2); t.groupSeq = Math.floor(rnd() * 5); }
+      if (rnd() < 0.5) t.puntCount = Math.floor(rnd() * 12);                     // avoided, up to far past AVOID_MAX
+      if (rnd() < 0.5) t.repeatCount = Math.floor(rnd() * 12);                   // said again, up to far past REPEAT_MAX
       return t;
     });
     const c = ctx({

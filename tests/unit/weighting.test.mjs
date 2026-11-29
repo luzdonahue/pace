@@ -1,0 +1,53 @@
+// Owner's rules 3 and 4: avoidance and repeats add weight; repeats are deduped and merged.
+import './setup.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { rankTasks, scoreTask, RANK_WEIGHTS as W } from '../../core-rank.js';
+
+const DAY = '2026-11-14';
+const CATS = ['health','selfcare','creative','work','admin','home','social'];
+const ctx = (over = {}) => ({ todayStr: DAY, checkin: null, categories: CATS, limitFactor: null, focusCategory: null, flare: false, ...over });
+const T = (id, priority, extra = {}) => ({ id, name: id, priority, energy: 'mind', capacity: 'med', category: 'admin', status: 'today', createdAt: '2026-11-01T00:00:00Z', ...extra });
+const ids = list => list.map(t => t.id).join('');
+
+/* ---------- rule 3: avoidance ---------- */
+test('avoidance: each avoidance moves a task up by AVOID_STEP, counting at most AVOID_MAX', () => {
+  assert.equal(W.AVOID_STEP, 0.15);
+  assert.equal(W.AVOID_MAX, 4);
+  const c = ctx();
+  const base = scoreTask(T('a', 3), c);
+  assert.equal(base.parts.avoid, 0, 'never avoided: no avoidance part');
+  for (let n = 1; n <= 6; n++) {
+    const s = scoreTask(T('a', 3, { puntCount: n }), c);
+    const want = -W.AVOID_STEP * Math.min(n, W.AVOID_MAX);
+    assert.equal(s.parts.avoid, Math.round(want * 1e4) / 1e4, 'avoid part for ' + n);
+    assert.ok(s.score < base.score, 'avoided ' + n + 'x sorts earlier than never avoided');
+  }
+  assert.equal(scoreTask(T('a', 3, { puntCount: 6 }), c).score, scoreTask(T('a', 3, { puntCount: 4 }), c).score, 'capped at AVOID_MAX');
+  assert.ok(scoreTask(T('a', 3, { puntCount: 2 }), c).score < scoreTask(T('a', 3, { puntCount: 1 }), c).score, 'in proportion: more avoidances, more weight');
+});
+
+test('avoidance: bad stored counts are ignored', () => {
+  for (const v of [undefined, null, -3, 'x', NaN]) assert.equal(scoreTask(T('a', 3, { puntCount: v }), ctx()).parts.avoid, 0, String(v));
+});
+
+test('avoidance (worked check): more avoidances move a task up within its band and at most one band', () => {
+  const c = ctx({ checkin: { date: DAY, energy: 3, focus: 5, pain: 4 } }); // a middle-energy day
+  const tasks = [T('p2', 2), T('a3', 3, { createdAt: '2026-11-05T00:00:00Z' }), T('b3', 3), T('c3', 3, { createdAt: '2026-10-01T00:00:00Z' }), T('p4', 4, { capacity: 'low' })];
+  const at = n => rankTasks(tasks.map(t => t.id === 'a3' ? { ...t, puntCount: n } : t), c).map(t => t.id).indexOf('a3');
+  const pos = [0, 1, 2, 3, 4, 8].map(at);
+  for (let i = 1; i < pos.length; i++) assert.ok(pos[i] <= pos[i - 1], 'never moves down as avoidances grow: ' + pos);
+  assert.ok(pos[0] > pos[2], 'two avoidances move it ahead of same-band tasks: ' + pos);
+  // the guard rail: even avoided many times it never passes a priority-2 task that fits the day as well
+  assert.ok(at(50) > rankTasks(tasks, c).map(t => t.id).indexOf('p2'));
+  const s = scoreTask({ ...tasks[1], puntCount: 50 }, c);
+  assert.ok(Math.abs(s.parts.adjust) < W.ADJ_CAP);
+});
+
+test('avoidance: a new day is not an avoidance (rollover leaves the count alone)', async () => {
+  const { rolloverTasks } = await import('../../core-logic.js');
+  const t = { ...T('a', 3), puntCount: 2, notTodayUntil: DAY };
+  const out = rolloverTasks({ tasks: [t, T('b', 3)] }, DAY);
+  assert.equal(out[0].puntCount, 2);
+  assert.equal(out[1].puntCount, undefined);
+});
