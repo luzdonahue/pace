@@ -103,7 +103,15 @@ const SAME = [
   ['Pick up the dry cleaning tomorrow', 'Pick up dry cleaning'],
   ["Call mum's doctor about the results", 'call mum’s doctor about results'],
   ['I need to just call the bank today', 'Call the bank'],
-  ['Book the dentist for my checkup', 'book dentist checkups']
+  ['Book the dentist for my checkup', 'book dentist checkups'],
+  ['Call mum', 'call Mum!!'],
+  ['Laundry', 'laundry'],
+  ['Clean kitchen tomorrow', 'Clean kitchen today'],
+  ['Pay bills', 'Pay bills later'],
+  ['Call 妈妈', 'call 妈妈!'],
+  ['Buy 🥛', 'buy 🥛'],
+  ['Llamar al médico', 'llamar al médico'],
+  ["Don't forget to call Dave", 'Call Dave']
 ];
 const DIFFERENT = [
   // must not merge: a wrong merge hides a task the user said
@@ -117,6 +125,29 @@ const DIFFERENT = [
   ['Water the plants', 'Water the garden'],
   ['Pay the March bill', 'Pay the April bill'],
   ['Call mum', 'Call dad'],
+  // found in review: time of day and week words, make/go/do/have, negations, non-Latin text
+  ['take my morning meds', 'take my evening meds'],
+  ['Take my meds this morning', 'Take meds tonight'],
+  ['plan meals for the week', 'plan meals for the weekend'],
+  ['Morning walk', 'Evening walk'],
+  ['Make dentist appointment', 'Go to dentist appointment'],
+  ['Make doctor appointment', 'Go to the doctor appointment'],
+  ["Don't call Dave", 'Call Dave'],
+  ['Stop paying Netflix', 'Pay Netflix'],
+  ['Have a shower', 'Make a shower'],
+  ['Do laundry', 'Go laundry'],
+  ['Pay it', 'Pay this'],
+  ['Text her', 'Text him'],
+  ['Call them back', 'Call him back'],
+  ['Call her mum', 'Call his mum'],
+  ['Book flights for next week', 'Book flights'],
+  ['Call 妈妈', 'Call 医生'],
+  ['Buy 🥛', 'Buy 🍞'],
+  ['Call Müller', 'Call Möller'],
+  ['写报告', '打电话给妈妈'],
+  ['🦷', '💊'],
+  ['🦷 dentist', '💊 dentist'],
+  ['Llamar al médico', 'Llamar al dentista'],
   ['the', 'a'],
   ['', '']
 ];

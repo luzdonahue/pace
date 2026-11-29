@@ -2,21 +2,30 @@
    Pure functions only: no DOM, no store import, no clock reads (callers pass todayStr).
    Owner's rule 4: when something the person says repeats a task that is already open
    (on Today, paused with "not today", or in Someday), it is merged into that task
-   instead of becoming a duplicate, and the merge adds weight. */
+   instead of becoming a duplicate, and the merge adds weight.
+
+   THE GOVERNING PRINCIPLE: the app must never lose or hide something the user said.
+   When unsure, keep it as its own task. A missed merge leaves a duplicate the person
+   can tidy; a wrong merge hides a task they said (the evening dose of their meds). */
 
 /* ---------- normalising ----------
    Words that carry no action or object: articles, pronouns, little linking words,
-   speech filler and timing words. "I need to just call the bank today" and
-   "Call the bank" are the same task. */
+   speech filler, and only the today/tomorrow/now family of timing words.
+   "I need to just call the bank today" and "Call the bank" are the same task.
+   NOT stop words, because they change which task it is: time of day and week words
+   (morning/evening, week/weekend, next), make/go/do/have, and negations (don't, not,
+   never, stop, cancel), and other people's pronouns (him, her, them, his, their) —
+   "take my evening meds" is not "take my morning meds", "call him back" is not "call them back". */
 var STOP = {};
-('a an the my mine me i im ive id you your our we us their his her it its is are am be been was were ' +
+('a an the my mine me i im ive id you your our we us it its is are am be been was were ' +
  'to for of on in at by from with about re regarding and or but so then also again ' +
  'this that these those some any all ' +
- 'need needs needed have has had got gotta gonna going go must should could would can will want wanna ' +
+ 'need needs needed got gotta gonna going must should could would can will want wanna ' +
  'just really actually still maybe please probably definitely finally try trying ' +
- 'remember forget dont do does did make sure ' +
  'um uh erm like okay ok oh well yeah ' +
- 'today tonight tomorrow morning afternoon evening asap soon now later week weekend this next').split(' ').forEach(function(w){ STOP[w] = 1; });
+ 'today tonight tomorrow asap soon now later').split(' ').forEach(function(w){ STOP[w] = 1; });
+/* Reminder phrasing is not a negation: "don't forget to call Dave" is "Call Dave". */
+var REMINDER = /\b(?:don'?t|do not) forget(?: to)?\b|\bremember to\b|\bmake sure(?: to| that)?\b/g;
 
 /* Light stemming, so "refills", "plants", "cleaning" and "dishes" meet their roots. */
 function stem(w){
@@ -28,44 +37,69 @@ function stem(w){
   return w;
 }
 
+/* A name with letters outside the Latin alphabet, or emoji, matches only on exact
+   (normalised) equality: our stop words and stemming are English, and "Call 妈妈"
+   is not "Call 医生". */
+var NON_LATIN = /(?![\p{Script=Latin}])\p{L}|\p{Extended_Pictographic}/u;
+function prep(text){
+  return String(text == null ? '' : text).normalize('NFC').toLowerCase()
+    .replace(/[\u2018\u2019\u02bc`´]/g, "'");
+}
+/* The whole name, normalised for exact comparison: case, punctuation and spacing ignored. */
+function exactKey(text){
+  return prep(text).replace(/[^\p{L}\p{N}\p{M}\p{Extended_Pictographic}]+/gu, ' ').trim();
+}
+
 /* The content words of a task name, as a sorted list without repeats.
    A possessive stays marked ("mum's doctor" → mum's, doctor): the doctor is the
    one being called, so it is not the same task as "Call mum". */
 function contentWords(text){
-  var t = String(text == null ? '' : text).toLowerCase()
-    .replace(/[\u2018\u2019\u02bc`´]/g, "'")
-    .replace(/(\w)s'(?=\s|$)/g, "$1's")          // plural possessive: "parents' house" → parent's
-    .replace(/'(?!s\b)/g, '')                       // other apostrophes: don't → dont
-    .replace(/[^a-z0-9']+/g, ' ');
+  var t = prep(text)
+    .replace(REMINDER, ' ')
+    .replace(/(\p{L})s'(?=\s|$)/gu, "$1's")       // plural possessive: "parents' house" → parent's
+    .replace(/'(?!s(?![\p{L}\p{N}]))/gu, '')         // other apostrophes: don't → dont
+    .replace(/[^\p{L}\p{N}\p{M}\p{Extended_Pictographic}']+/gu, ' ');
   var seen = {}, out = [];
   t.split(' ').forEach(function(w){
     if(!w) return;
     var poss = /'s$/.test(w);
     var base = poss ? w.slice(0, -2) : w.replace(/'/g, '');
     if(!base || STOP[base]) return;
-    var k = stem(base) + (poss ? "'s" : '');
+    var k = (NON_LATIN.test(base) ? base : stem(base)) + (poss ? "'s" : '');
     if(!seen[k]){ seen[k] = 1; out.push(k); }
   });
   return out.sort();
 }
 
-/* How alike two names are: {shared, score} where score is the share of all their
-   content words that both have (1 = the same words). */
+/* How alike two names are: {shared, score, exact, plain}. score is the share of all
+   their content words that both have (1 = the same words); exact means the whole
+   names are equal once case and punctuation are ignored; plain means both are in
+   the Latin alphabet with no emoji. */
 function likeness(a, b){
+  var ka = exactKey(a), kb = exactKey(b);
+  var res = { shared: 0, score: 0, exact: !!ka && ka === kb, plain: !NON_LATIN.test(ka) && !NON_LATIN.test(kb) };
   var A = contentWords(a), B = contentWords(b);
-  if(!A.length || !B.length) return { shared: 0, score: 0 };
+  if(!A.length || !B.length) return res;
   var inB = {}; B.forEach(function(w){ inB[w] = 1; });
-  var shared = A.filter(function(w){ return inB[w]; }).length;
-  return { shared: shared, score: shared / (A.length + B.length - shared) };
+  res.shared = A.filter(function(w){ return inB[w]; }).length;
+  res.score = res.shared / (A.length + B.length - res.shared);
+  return res;
 }
 
-/* Thresholds. Prefer a missed merge to a wrong one: a wrong merge hides a task the
-   person said. Same words always match; otherwise at least two shared content
-   words AND at most one word in four that differs ("Call the bank about the card"
-   ~ "Call the bank about the card fee", but not "Call mum" ~ "Call mum's doctor"). */
+/* Thresholds — when unsure, keep it as its own task:
+   - the same whole name (case and punctuation aside) always matches;
+   - a name with non-Latin letters or emoji matches only that way;
+   - otherwise at least MIN_SHARED shared content words (even when they are all the
+     words) AND at most one word in four that differs ("Call the bank about the card"
+     ~ "Call the bank about the card fee", but not "Call mum" ~ "Call mum's doctor",
+     nor "Morning walk" ~ "Evening walk"). */
 var MATCH = { MIN_SHARED: 2, MIN_SCORE: 0.75 };
 
-function isMatch(l){ return l.score === 1 || (l.shared >= MATCH.MIN_SHARED && l.score >= MATCH.MIN_SCORE); }
+function isMatch(l){
+  if(l.exact) return true;
+  if(!l.plain) return false;
+  return l.shared >= MATCH.MIN_SHARED && l.score >= MATCH.MIN_SCORE;
+}
 
 /* Are these two names the same task? */
 function sameTask(a, b){ return isMatch(likeness(a, b)); }
