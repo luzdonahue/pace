@@ -483,6 +483,17 @@ function mergeNoteHtml(t){
   return 'Already on your list: '+name+' — this gives it more weight';
 }
 
+/* After a merge toggle rebuilds the list: focus the toggle in the same row (keyboard
+   and screen-reader users stay where they were) and say what changed, politely. */
+function rebuildAndRefocus(items, rowIdx, message){
+  buildSortList(items);
+  var row = document.querySelectorAll('#ss-list-1 .ss-row')[rowIdx];
+  var t = row && row.querySelector('.ss-merge-toggle');
+  if(t) t.focus();
+  var live = document.getElementById('ss-live');
+  if(live){ live.textContent = ''; setTimeout(function(){ live.textContent = message; }, 30); }
+}
+
 function buildSortList(items){
   var el = document.getElementById('ss-list-1');
   el.innerHTML = '';
@@ -502,7 +513,10 @@ function buildSortList(items){
       row.appendChild(note);
       var keep = document.createElement('button'); keep.type='button'; keep.className='ss-merge-toggle ss-keep-separate';
       keep.textContent = 'keep as a separate task';
-      keep.addEventListener('click', function(){ item._keepSeparate = true; buildSortList(items); });
+      keep.addEventListener('click', function(){
+        item._keepSeparate = true;
+        rebuildAndRefocus(items, i, '“'+item.name+'” will be added as a separate task.');
+      });
       row.appendChild(keep);
       el.appendChild(row);
       return;
@@ -555,7 +569,10 @@ function buildSortList(items){
       back.innerHTML = item._merge.suggested && !item._mergeChosen
         ? 'Is this the same as “'+escHtml(matched.name)+'”? — merge it' // the AI's guess with no word in common: not selected
         : 'it’s the same as “'+escHtml(matched.name)+'” — merge it';
-      back.addEventListener('click', function(){ item._keepSeparate = false; item._mergeChosen = true; buildSortList(items); });
+      back.addEventListener('click', function(){
+        item._keepSeparate = false; item._mergeChosen = true;
+        rebuildAndRefocus(items, i, '“'+item.name+'” will merge with “'+matched.name+'”, giving it more weight.');
+      });
       row.appendChild(back);
     }
     el.appendChild(row);

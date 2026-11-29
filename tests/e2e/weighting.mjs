@@ -248,6 +248,30 @@ sections.ai_suggestion = async (browser, url) => {
   await noErrors(app, 'ai suggestion'); await app.ctx.close();
 };
 
+sections.a11y = async (browser, url) => {
+  console.log('== merge toggles: 44 px targets, focus stays in the row, changes are announced');
+  const app = await open(browser, url, { state: makeState({ tasks: SEED(), checkins: [LOW_CI()] }) });
+  const { page } = app;
+  await dumpAndSort(page, 'buy stamps. water the plants');
+  const h = await page.$eval('#ss-list-1 .ss-keep-separate', e => e.getBoundingClientRect().height);
+  check(h >= 44, '"keep as a separate task" is at least 44 px tall (' + h + ')');
+  await page.focus('#ss-list-1 .ss-row:nth-child(2) .ss-keep-separate');
+  await page.keyboard.press('Enter');
+  const f = await page.evaluate(() => { const a = document.activeElement; const rowsEls = [...document.querySelectorAll('#ss-list-1 .ss-row')]; return { cls: a.className, row: rowsEls.indexOf(a.closest('.ss-row')) }; });
+  check(/ss-merge-again/.test(f.cls) && f.row === 1, 'focus is on the toggle in the same row after the list is rebuilt: ' + JSON.stringify(f));
+  const h2 = await page.$eval('#ss-list-1 .ss-merge-again', e => e.getBoundingClientRect().height);
+  check(h2 >= 44, '"merge it" is at least 44 px tall (' + h2 + ')');
+  await page.clock.runFor(100);
+  const live = await page.$eval('#ss-live', e => [e.getAttribute('aria-live'), e.textContent]);
+  check(live[0] === 'polite' && /separate task/i.test(live[1]), 'announced politely: ' + live[1]);
+  await page.keyboard.press('Enter');
+  const f2 = await page.evaluate(() => document.activeElement.className);
+  check(/ss-keep-separate/.test(f2), 'and back again, focus still on the row toggle');
+  await page.clock.runFor(100);
+  check(/merge|weight/i.test(await page.textContent('#ss-live')), 'announced: ' + (await page.textContent('#ss-live')));
+  await noErrors(app, 'a11y'); await app.ctx.close();
+};
+
 sections.quick_add = async (browser, url) => {
   console.log('== quick-add keeps its single modal, with the new matcher');
   const app = await open(browser, url, { state: makeState({ tasks: [makeTask("Call mum's doctor about the results", { id: 'md', createdAt: '2026-11-10T09:00:00.000Z' })], checkins: [LOW_CI()] }) });
