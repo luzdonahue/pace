@@ -43,6 +43,8 @@ window._paceProxyActive = function(){ return !!proxyUrl(); };
      'busy'     rate limited / overloaded / server error, still failing after one retry
      'refusal'  the model declined (stop_reason "refusal")
      'unusable' a reply arrived but had no text we can use
+     'timeout'  no complete reply within AI_TIMEOUT_MS (a stalled connection)
+     'cancelled' the caller aborted opts.signal (e.g. "tap to skip")
    err.message is a gentle, stand-alone sentence (the photo flow shows it as-is). */
 var AI_MSG = {
   nokey:    'AI is off — add a key in Settings',
@@ -55,7 +57,9 @@ var AI_MSG = {
   quota:    "You've used today's AI sorting — it resets tomorrow. Simple sorting still works.",
   busy:     'The AI is busy right now — try again in a little while',
   refusal:  "The AI couldn't help with that one",
-  unusable: "The AI's reply came back garbled"
+  unusable: "The AI's reply came back garbled",
+  timeout:  'That took too long — try again on wifi',
+  cancelled: 'Cancelled'
 };
 function aiError(kind, msg){
   var e = new Error(msg || AI_MSG[kind] || AI_MSG.unusable);
@@ -74,6 +78,10 @@ async function errorFromResponse(resp, proxied){
   e._schema = c.kind === 'schema';
   return e;
 }
+/* Hard ceiling on a whole request (retry included). A stalled phone connection can
+   leave fetch pending for minutes; past this the caller's normal fallback runs.
+   45s covers a worst-case 4096-token dump. Tests may shorten it. */
+function aiTimeoutMs(){ return (typeof window.__paceAITimeoutMs === 'number') ? window.__paceAITimeoutMs : 45000; }
 function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 // Short pause before the single retry; tests may shorten it.
 function retryDelay(){ return (typeof window.__paceAIRetryMs === 'number') ? window.__paceAIRetryMs : 1200; }
@@ -110,10 +118,28 @@ window.PaceAI = {
   },
 
   /* Full reply: {text, stopReason, truncated}. opts.schema (a JSON schema) asks
-     the API to guarantee that JSON shape via structured outputs. Throws an Error
-     with .kind (see AI_MSG). Retries once on 429/529/5xx. */
-  request: async function(messages, maxTokens, opts){
-    opts = opts || {};
+     the API to guarantee that JSON shape via structured outputs. opts.signal (an
+     AbortSignal) lets the caller cancel. Throws an Error with .kind (see AI_MSG).
+     Retries once on 429/529/5xx; gives up with 'timeout' after aiTimeoutMs(). */
+  request: function(messages, maxTokens, opts){
+    opts = Object.assign({}, opts);
+    var userSignal = opts.signal;
+    var ctrl = window.AbortController ? new AbortController() : null;
+    opts._netSignal = ctrl ? ctrl.signal : undefined;
+    var timer;
+    var guard = new Promise(function(_, reject){
+      timer = setTimeout(function(){ if(ctrl) ctrl.abort(); reject(aiError('timeout')); }, aiTimeoutMs());
+      if(userSignal){
+        var onCancel = function(){ if(ctrl) ctrl.abort(); reject(aiError('cancelled')); };
+        if(userSignal.aborted) onCancel();
+        else userSignal.addEventListener('abort', onCancel, {once:true});
+      }
+    });
+    return Promise.race([this._request(messages, maxTokens, opts), guard])
+      .finally(function(){ clearTimeout(timer); });
+  },
+
+  _request: async function(messages, maxTokens, opts){
     var self = this;
     var call = proxyUrl() ? '_proxyCall' : '_byokCall';
     if(call === '_byokCall' && !this.getKey()) throw aiError('nokey');
@@ -136,6 +162,7 @@ window.PaceAI = {
     try {
       resp = await fetch(proxyUrl(), {
         method: 'POST',
+        signal: opts && opts._netSignal,
         headers: {
           'content-type': 'application/json',
           'x-pace-device': deviceId()
@@ -172,6 +199,7 @@ window.PaceAI = {
     try {
       resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
+        signal: opts && opts._netSignal,
         headers: {
           'x-api-key': key,
           'anthropic-version': '2023-06-01',

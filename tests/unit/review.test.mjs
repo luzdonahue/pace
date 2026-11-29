@@ -81,7 +81,7 @@ test('storage: nothing is written before init settles; held writes are reported'
 test('service worker: Google Fonts are cached; other cross-origin requests are left alone; cache name bumped', async () => {
   const fs = await import('node:fs'); const vm = await import('node:vm'); const path = await import('node:path');
   const src = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '../../sw.js'), 'utf8');
-  assert.match(src, /var CACHE = 'pace-v25'/);
+  assert.match(src, /var CACHE = 'pace-v26'/);
   const handlers = {};
   const sandbox = { self: { location: { origin: 'https://pace.example' }, addEventListener: (t, f) => { handlers[t] = f; } }, URL, caches: { match: () => Promise.resolve(undefined), open: () => Promise.resolve({ put(){} }) }, fetch: () => Promise.resolve({ ok: true, clone(){ return this; } }), clients: {} };
   vm.runInNewContext(src, sandbox);

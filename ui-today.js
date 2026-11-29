@@ -692,7 +692,8 @@ var BD_FAIL_MSG = {
   permission: "The AI didn't allow that request (check the key in Settings) — you can type your own steps.",
   billing: 'The AI account behind this key is out of credit — you can type your own steps.',
   toolong: 'That was more than the AI can take at once — you can type your own steps.',
-  rejected: 'The AI service turned that request down — you can type your own steps.'
+  rejected: 'The AI service turned that request down — you can type your own steps.',
+  timeout: 'The AI took too long — type your own steps, or try again on wifi.'
 };
 
 /* AI prefill for the breakdown panel. Guarded against two races:

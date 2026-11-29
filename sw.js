@@ -1,5 +1,5 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v25'; // v25: asset list changed after v24 (apple-touch-icon), Google Fonts cached again, review fixes
+var CACHE = 'pace-v26'; // v26: 45s AI timeout + tap-to-skip on dump sort, gentler dump placeholder
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',

@@ -601,6 +601,7 @@ var SORT_FAIL_MSG = {
   busy:     'The AI is busy right now — used simple sorting this time',
   refusal:  "The AI couldn't sort this one — used simple sorting instead",
   unusable: "The AI's reply came back garbled — used simple sorting this time",
+  timeout:  'The AI took too long — used simple sorting this time',
   nokey:    'Used simple sorting'
 };
 
@@ -625,7 +626,10 @@ function showSimpleSort(text, toastMsg){
   return true;
 }
 
+var _sortAbort = null; // live while an AI sort is in flight; a second tap aborts it
+
 function openSortSheet(){
+  if(_sortAbort){ _sortAbort.abort(); return; } // "tap to skip" → catch() → simple sort
   var text = document.getElementById('dump-textarea').value.trim();
   if(!text){ showToast('Add something to sort first'); return; }
   if(!window.PaceAI || !window.PaceAI.available()){
@@ -633,15 +637,20 @@ function openSortSheet(){
     return;
   }
   var btn = document.getElementById('dump-sort-btn');
-  btn.textContent = 'sorting gently…';
-  btn.disabled = true;
+  _sortAbort = window.AbortController ? new AbortController() : null;
+  if(_sortAbort){
+    btn.innerHTML = 'sorting gently… <span style="opacity:.65;font-size:13px">tap to skip</span>';
+  } else {
+    btn.textContent = 'sorting gently…';
+    btn.disabled = true; // no way to cancel on this browser; the AI timeout still bounds the wait
+  }
   // 4096 max_tokens: per-task objects echo source_text and carry why/confidence,
   // so worst-case output is ~3× the dump length; 4096 covers a ~1000-token dump.
   // A reply cut off at the limit is salvaged below rather than discarded.
   window.PaceAI.request([{
     role:'user',
     content: buildDumpPrompt(text, currentFocusCategory())
-  }], 4096, {schema: dumpSchema()})
+  }], 4096, {schema: dumpSchema(), signal: _sortAbort ? _sortAbort.signal : undefined})
   .then(function(reply){
     var got = extractJsonItems(reply.text, ['tasks']);
     if(!got.found){
@@ -664,6 +673,7 @@ function openSortSheet(){
   })
   .catch(function(e){
     var kind = e && e.kind;
+    if(kind === 'cancelled'){ showSimpleSort(text); return; } // the person chose to skip: no error toast
     var proxied = !!(window._paceProxyActive && window._paceProxyActive());
     var msg = kind === 'quota' ? e.message
       : (kind === 'permission' && proxied) ? "This copy of Pace isn't allowed to use the shared AI — used simple sorting this time"
@@ -671,6 +681,7 @@ function openSortSheet(){
     showSimpleSort(text, msg);
   })
   .finally(function(){
+    _sortAbort = null;
     btn.innerHTML = 'Sort into canvas <span style="font-size:17px">→</span>';
     btn.disabled = false;
   });
