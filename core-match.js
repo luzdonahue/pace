@@ -4,6 +4,96 @@
    (on Today, paused with "not today", or in Someday), it is merged into that task
    instead of becoming a duplicate, and the merge adds weight. */
 
+/* ---------- normalising ----------
+   Words that carry no action or object: articles, pronouns, little linking words,
+   speech filler and timing words. "I need to just call the bank today" and
+   "Call the bank" are the same task. */
+var STOP = {};
+('a an the my mine me i im ive id you your our we us their his her it its is are am be been was were ' +
+ 'to for of on in at by from with about re regarding and or but so then also again ' +
+ 'this that these those some any all ' +
+ 'need needs needed have has had got gotta gonna going go must should could would can will want wanna ' +
+ 'just really actually still maybe please probably definitely finally try trying ' +
+ 'remember forget dont do does did make sure ' +
+ 'um uh erm like okay ok oh well yeah ' +
+ 'today tonight tomorrow morning afternoon evening asap soon now later week weekend this next').split(' ').forEach(function(w){ STOP[w] = 1; });
+
+/* Light stemming, so "refills", "plants", "cleaning" and "dishes" meet their roots. */
+function stem(w){
+  if(w.length > 4 && /ies$/.test(w)) return w.slice(0, -3) + 'y';
+  if(w.length > 5 && /ing$/.test(w)){ w = w.slice(0, -3); return /([b-df-hj-np-tv-z])\1$/.test(w) ? w.slice(0, -1) : w; }
+  if(w.length > 4 && /ed$/.test(w) && !/eed$/.test(w)){ w = w.slice(0, -2); return /([b-df-hj-np-tv-z])\1$/.test(w) ? w.slice(0, -1) : w; }
+  if(w.length > 4 && /(ches|shes|xes|sses|zes)$/.test(w)) return w.slice(0, -2);
+  if(w.length > 3 && /s$/.test(w) && !/(ss|us|is)$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+
+/* The content words of a task name, as a sorted list without repeats.
+   A possessive stays marked ("mum's doctor" → mum's, doctor): the doctor is the
+   one being called, so it is not the same task as "Call mum". */
+function contentWords(text){
+  var t = String(text == null ? '' : text).toLowerCase()
+    .replace(/[\u2018\u2019\u02bc`´]/g, "'")
+    .replace(/(\w)s'(?=\s|$)/g, "$1's")          // plural possessive: "parents' house" → parent's
+    .replace(/'(?!s\b)/g, '')                       // other apostrophes: don't → dont
+    .replace(/[^a-z0-9']+/g, ' ');
+  var seen = {}, out = [];
+  t.split(' ').forEach(function(w){
+    if(!w) return;
+    var poss = /'s$/.test(w);
+    var base = poss ? w.slice(0, -2) : w.replace(/'/g, '');
+    if(!base || STOP[base]) return;
+    var k = stem(base) + (poss ? "'s" : '');
+    if(!seen[k]){ seen[k] = 1; out.push(k); }
+  });
+  return out.sort();
+}
+
+/* How alike two names are: {shared, score} where score is the share of all their
+   content words that both have (1 = the same words). */
+function likeness(a, b){
+  var A = contentWords(a), B = contentWords(b);
+  if(!A.length || !B.length) return { shared: 0, score: 0 };
+  var inB = {}; B.forEach(function(w){ inB[w] = 1; });
+  var shared = A.filter(function(w){ return inB[w]; }).length;
+  return { shared: shared, score: shared / (A.length + B.length - shared) };
+}
+
+/* Thresholds. Prefer a missed merge to a wrong one: a wrong merge hides a task the
+   person said. Same words always match; otherwise at least two shared content
+   words AND at most one word in four that differs ("Call the bank about the card"
+   ~ "Call the bank about the card fee", but not "Call mum" ~ "Call mum's doctor"). */
+var MATCH = { MIN_SHARED: 2, MIN_SCORE: 0.75 };
+
+function isMatch(l){ return l.score === 1 || (l.shared >= MATCH.MIN_SHARED && l.score >= MATCH.MIN_SCORE); }
+
+/* Are these two names the same task? */
+function sameTask(a, b){ return isMatch(likeness(a, b)); }
+
+/* Is this task open, so a repeat should merge into it? Today (paused or not) or Someday.
+   Done and let-go tasks never are: saying a finished thing again is usually a new occurrence. */
+function isOpen(t){ return !!t && (t.status === 'today' || t.status === 'someday') && !t.letGo; }
+
+/* The open task that `item` ({name} or a string) repeats, or null. The closest match
+   wins; on a tie a task on Today beats one in Someday, then the most recent. */
+function findSameTask(item, tasks){
+  var name = typeof item === 'string' ? item : (item && (item.name || item.title));
+  if(!name || !Array.isArray(tasks)) return null;
+  var best = null, bestL = null;
+  tasks.forEach(function(t){
+    if(!isOpen(t) || !t.name) return;
+    var l = likeness(name, t.name);
+    if(!isMatch(l)) return;
+    if(!best || better(t, l, best, bestL)){ best = t; bestL = l; }
+  });
+  return best;
+}
+function better(t, l, b, bl){
+  if(l.score !== bl.score) return l.score > bl.score;
+  if((t.status === 'today') !== (b.status === 'today')) return t.status === 'today';
+  return String(t.createdAt || '') > String(b.createdAt || '');
+}
+
 /* What a merge changes on the existing task. `incoming` is the new item as said
    ({priority, why, …}); todayStr is the local 'YYYY-MM-DD'. Returns a patch for
    store.updateTask — the task itself is not touched.
@@ -37,4 +127,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH };

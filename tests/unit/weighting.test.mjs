@@ -89,3 +89,68 @@ test('merge arithmetic: counts the repeat, notes it, brings it back, keeps energ
   assert.equal(mergePatch(T('e', 2, { repeatCount: 3 }), {}, DAY).repeatCount, 4);
   assert.ok(!('status' in mergePatch(T('e', 2), {}, DAY)), 'a today task keeps its status');
 });
+
+/* ---------- one shared matcher ---------- */
+const SAME = [
+  // must merge
+  ['Call the pharmacy about my refill', 'Call pharmacy — refill'],
+  ['Water plants', 'water the plants'],
+  ['do laundry', 'Do the laundry'],
+  ['Pay rent', 'pay the rent'],
+  ['Text Sam back', 'text sam back!'],
+  ['Clean the kitchen', 'cleaning kitchen'],
+  ['Refill my prescriptions', 'refill prescription'],
+  ['Pick up the dry cleaning tomorrow', 'Pick up dry cleaning'],
+  ["Call mum's doctor about the results", 'call mum’s doctor about results'],
+  ['I need to just call the bank today', 'Call the bank'],
+  ['Book the dentist for my checkup', 'book dentist checkups']
+];
+const DIFFERENT = [
+  // must not merge: a wrong merge hides a task the user said
+  ['Call mum', "Call mum's doctor about the results"],
+  ['Email Sam', "Email Sam's boss about the contract"],
+  ['Email Sam about the contract', "Email Sam's boss about the contract"],
+  ['Pay rent', 'Pay the gas bill'],
+  ['Clean the kitchen', 'Clean the bathroom'],
+  ['Call the dentist', 'Book the dentist'],
+  ['Buy milk', 'Buy milk and eggs'],
+  ['Water the plants', 'Water the garden'],
+  ['Pay the March bill', 'Pay the April bill'],
+  ['Call mum', 'Call dad'],
+  ['the', 'a'],
+  ['', '']
+];
+for (const [a, b] of SAME) test('matcher merges: ' + JSON.stringify(a) + ' ~ ' + JSON.stringify(b), async () => {
+  const { sameTask, findSameTask } = await import('../../core-match.js');
+  assert.ok(sameTask(a, b), 'pair');
+  assert.ok(sameTask(b, a), 'pair, either way round');
+  assert.equal(findSameTask({ name: a }, [T('x', 3, { name: b })])?.id, 'x');
+});
+for (const [a, b] of DIFFERENT) test('matcher keeps apart: ' + JSON.stringify(a) + ' / ' + JSON.stringify(b), async () => {
+  const { sameTask, findSameTask } = await import('../../core-match.js');
+  assert.ok(!sameTask(a, b));
+  assert.ok(!sameTask(b, a));
+  assert.equal(findSameTask({ name: a }, [T('x', 3, { name: b })]), null);
+});
+
+test('matcher: only open tasks are candidates (today, paused, Someday — never done or let go)', async () => {
+  const { findSameTask } = await import('../../core-match.js');
+  const one = extra => findSameTask({ name: 'water the plants' }, [T('x', 3, { name: 'Water plants', ...extra })]);
+  assert.equal(one({})?.id, 'x');
+  assert.equal(one({ notTodayUntil: '2026-11-15' })?.id, 'x', 'paused');
+  assert.equal(one({ status: 'someday' })?.id, 'x', 'someday');
+  assert.equal(one({ status: 'done', completedAt: '2026-11-13T10:00:00Z' }), null, 'done: a new occurrence');
+  assert.equal(one({ status: 'done', letGo: true }), null, 'let go');
+  assert.equal(findSameTask({ name: 'x' }, null), null);
+});
+
+test('matcher: prefers the closest match, then a today task, then the most recent', async () => {
+  const { findSameTask } = await import('../../core-match.js');
+  const tasks = [
+    T('loose', 3, { name: 'Call the bank about the card fee' }),
+    T('exact', 3, { name: 'Call the bank about the card', status: 'someday' })
+  ];
+  assert.equal(findSameTask({ name: 'call bank about card' }, tasks).id, 'exact');
+  const twins = [T('old', 3, { name: 'Water plants', status: 'someday', createdAt: '2026-11-10T00:00:00Z' }), T('today', 3, { name: 'water the plants', createdAt: '2026-11-01T00:00:00Z' })];
+  assert.equal(findSameTask({ name: 'Water the plants' }, twins).id, 'today');
+});

@@ -223,7 +223,7 @@ function renderGoals(){
           window.Pace.renderToday();
           // a merge says so itself; a cancel adds nothing
           if(choice !== 'merge' && choice !== 'cancel') showToast('Added to today — there when you want it');
-        });
+        }, {source:'goal'});
       } else {
         store.addTask(newTask);
         window.Pace.store.logEvent('task_added', {source:'manual', energy:newTask.energy||'both', capacity:newTask.capacity||'med', category:newTask.category||'admin', types:newTask.types||[], checkinLevel:window.Pace.store._checkinLevel()}); // item 4

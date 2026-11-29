@@ -3,7 +3,7 @@ import { inferWeights } from './core-rank.js';
 // One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
 import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
-import { mergePatch } from './core-match.js';
+import { mergePatch, findSameTask } from './core-match.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -366,41 +366,9 @@ var showToast = function(msg){
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 };
 
-/* --- Similarity helper --- */
-var STOP = {the:1,a:1,an:1,my:1,to:1,for:1,and:1,in:1,of:1,on:1,it:1,is:1,i:1};
-function normalize(str){
-  return str.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(function(w){ return w.length>0 && !STOP[w]; }).join(' ');
-}
-function tokenSet(str){
-  var tokens = normalize(str).split(' ');
-  var set = {};
-  tokens.forEach(function(t){ if(t) set[t]=1; });
-  return set;
-}
-function jaccard(a, b){
-  var sa = tokenSet(a), sb = tokenSet(b);
-  var inter=0, union=0;
-  var all = Object.assign({}, sa, sb);
-  Object.keys(all).forEach(function(k){
-    if(sa[k] && sb[k]) inter++;
-    union++;
-  });
-  return union===0 ? 0 : inter/union;
-}
-function similarTask(name, tasks){
-  var norm = normalize(name);
-  if(norm.length < 4) return null;
-  var active = tasks.filter(function(t){ return t.status==='today'||t.status==='someday'; });
-  for(var i=0;i<active.length;i++){
-    var t = active[i];
-    var tn = normalize(t.name);
-    if(tn.length < 4) continue;
-    if(jaccard(norm, tn) >= 0.5) return t;
-    if(norm.length>=4 && tn.indexOf(norm)>-1) return t;
-    if(tn.length>=4 && norm.indexOf(tn)>-1) return t;
-  }
-  return null;
-}
+/* --- Same task? One shared, pure matcher (core-match.js) for the dump, quick-add
+   and goal-to-today: open tasks only, normalised words, no raw substring rule. --- */
+function similarTask(name, tasks){ return findSameTask({name:name}, tasks); }
 window._similarTask = similarTask;
 
 /* --- Merge modal logic --- */
@@ -499,7 +467,7 @@ if(eqa){
       // cancel = "let me reconsider" — never discard what they typed
       if(choice !== 'cancel') el.value='';
       renderToday();
-    });
+    }, {source:'quick'});
   });
 }
 
