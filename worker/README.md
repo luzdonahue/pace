@@ -62,7 +62,7 @@ npx wrangler login                              # opens a browser once
   Cloudflare sets — a client cannot choose it. This is the real per-person limit.
 - **Whole-app limit** (`GLOBAL_DAILY_LIMIT`) — caps the bill whatever happens.
 - **Narrow request shape** — exactly one user message, text only, and the reply must use
-  one of the two JSON schemas the app uses (dump sort, breakdown); the Worker forwards its
+  one of the JSON schemas the app uses (dump sort, breakdown); the Worker forwards its
   own copy of the schema, its own model, a fixed system prompt and capped `max_tokens`.
   Anything else is refused with 400, so the proxy is not a general-purpose model endpoint.
 - **Atomic counters** — all three counters live in one Durable Object that handles one
@@ -98,3 +98,12 @@ What does **not** protect it:
 `tests/unit/parsing.test.mjs` exercise the Worker's logic in Node with a fake Durable
 Object and a fake upstream: request shapes, oversize input, rotating device ids, parallel
 requests, failed upstream calls and storage failures.
+
+## Deploy order when the schemas change
+
+**Deploy the Worker before the app.** The Worker refuses any schema it does not know,
+so an app that sends a new schema to an old Worker would fall back to simple sorting.
+The dump schema gained `same_as` (which open task an item repeats); this Worker accepts
+both the current dump schema and the previous one without `same_as`, so copies of the
+older app still cached on people's phones keep working. Remove the previous schema
+from `cleanOutputConfig` once no older app version is in use.

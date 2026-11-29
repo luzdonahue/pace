@@ -35,7 +35,14 @@ const SYSTEM = "You are the sorting helper inside Pace, a gentle task app. Follo
    the user's own order of the seven known categories. */
 const CATEGORIES = ['health','selfcare','creative','work','admin','home','social'];
 function dumpSchema(cats){
-  return {
+  return dumpSchemaVersion(cats, true);
+}
+/* The previous dump schema (before same_as). Cached copies of older app versions still
+   send it, so the Worker accepts both while they age out. Deploy the Worker before the
+   app (see README). */
+function previousDumpSchema(cats){ return dumpSchemaVersion(cats, false); }
+function dumpSchemaVersion(cats, withSameAs){
+  const s = {
     type:'object', additionalProperties:false, required:['tasks'],
     properties:{ tasks:{ type:'array', items:{
       type:'object', additionalProperties:false,
@@ -53,6 +60,12 @@ function dumpSchema(cats){
       }
     }}}
   };
+  if(!withSameAs){
+    const it = s.properties.tasks.items;
+    delete it.properties.same_as;
+    it.required = it.required.filter(k => k !== 'same_as');
+  }
+  return s;
 }
 const BREAKDOWN_SCHEMA = {
   type:'object', additionalProperties:false, required:['steps'],
@@ -98,7 +111,7 @@ function cleanMessages(messages){
   if(!text.trim()) return null;
   return { messages: [{ role: 'user', content: text }], chars: text.length };
 }
-/* Only the two known schemas pass; the Worker forwards its own copy, never the client's. */
+/* Only the known schemas pass (breakdown; dump, current or previous); the Worker forwards its own copy, never the client's. */
 function cleanOutputConfig(oc){
   const f = oc && typeof oc === 'object' ? oc.format : null;
   if(!f || f.type !== 'json_schema' || !f.schema || typeof f.schema !== 'object') return null;
@@ -108,8 +121,10 @@ function cleanOutputConfig(oc){
   try { cats = f.schema.properties.tasks.items.properties.category.enum; } catch(e){ return null; }
   if(!Array.isArray(cats) || !cats.length || cats.length > CATEGORIES.length) return null;
   if(new Set(cats).size !== cats.length || !cats.every(c => CATEGORIES.includes(c))) return null;
-  const mine = dumpSchema(cats.slice());
-  return given === JSON.stringify(mine) ? { format: { type: 'json_schema', schema: mine } } : null;
+  for(const mine of [dumpSchema(cats.slice()), previousDumpSchema(cats.slice())]){
+    if(given === JSON.stringify(mine)) return { format: { type: 'json_schema', schema: mine } };
+  }
+  return null;
 }
 
 async function callUpstream(env, payload, fetchImpl){
@@ -263,5 +278,5 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now()){
   return json(200, data, origin);
 }
 
-export { dumpSchema, BREAKDOWN_SCHEMA };
+export { dumpSchema, previousDumpSchema, BREAKDOWN_SCHEMA };
 export default { fetch: (request, env) => handle(request, env) };
