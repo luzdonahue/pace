@@ -471,38 +471,10 @@ if(eqa){
   });
 }
 
-/* --- Intercept: dump sort-sheet confirm (ss-confirm-btn, ss-save-btn) --- */
-// Patch the ss-confirm & ss-save buttons to run merge queue
-function runMergeQueue(items, idx, added, done){
-  if(idx >= items.length){
-    done(added);
-    return;
-  }
-  var item = items[idx];
-  var state = store.get();
-  var hit = resolveSameTask(item, state.tasks, window._sortAliases);
-  var existing = hit && hit.task;
-  if(!existing){
-    added.push(item);
-    runMergeQueue(items, idx+1, added, done);
-    return;
-  }
-  showMergeModal(item.name, existing).then(function(choice){
-    if(choice === 'merge'){
-      applyMerge(existing, item, 'dump', hit.via);
-      showToast('Merged — it’s moved up a little');
-    } else if(choice==='keep'){
-      added.push(item);
-    } else {
-      // cancel: don't add it, but don't lose it either — its text goes back
-      // into the dump box after the queue finishes.
-      (added._setAsideNames = added._setAsideNames||[]).push(item.name);
-    }
-    runMergeQueue(items, idx+1, added, done);
-  });
-}
-
-// Override ss-confirm-btn and ss-save-btn
+/* --- The dump sort-sheet confirm (ss-confirm-btn, ss-save-btn) ---
+   No modals on this path. The sheet already shows, row by row, which items repeat an
+   open task (merge is the default, "keep as a separate task" opts out). Confirming
+   applies those merges and adds the rest, then says how many of each. */
 ['ss-confirm-btn','ss-save-btn'].forEach(function(btnId){
   var btn = document.getElementById(btnId);
   if(!btn) return;
@@ -511,32 +483,39 @@ function runMergeQueue(items, idx, added, done){
   newBtn.addEventListener('click', function(){
     var sortItems = window._sortItems || [];
     if(!sortItems.length) return;
-    // The one confirm path for the dump sort sheet. "You decide" tasks must get a
-    // category from the user first — never saved with a silent guess.
+    // The one confirm path for the dump sort sheet. "You decide" tasks being added must
+    // get a category from the user first — never saved with a silent guess.
     var sheet = window._paceSortSheet;
     if(sheet && !sheet.readyToConfirm()) return;
-    runMergeQueue(sortItems.slice(), 0, [], function(toAdd){
-      var addedAt = Date.now();
-      toAdd.forEach(function(item, i){
-        var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
-        // One ms apart, in the order they were said: equal-weight tasks then rank in
-        // spoken order (the ranking's tie-break is oldest first), not by random id.
-        t.createdAt = new Date(addedAt + i).toISOString();
-        store.addTask(t);
-        store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
-      });
-      var setAside = toAdd._setAsideNames || [];
-      var ta = document.getElementById('dump-textarea');
-      if(ta) ta.value = setAside.join('\n'); // cancelled items stay in the dump box, nothing is lost
-      var sub = document.getElementById('ss-done-sub');
-      if(sub) sub.textContent = 'Added '+toAdd.length+' task'+(toAdd.length!==1?'s':'')+'.'
-        + (setAside.length ? ' Kept '+setAside.length+' in your dump box for later.' : '')
-        + ' The biggest tile is what you said most loudly.';
-      ['ss-step-1','ss-step-2'].forEach(function(id){ var el=document.getElementById(id); if(el) el.classList.add('hidden'); });
-      var step3=document.getElementById('ss-step-3'); if(step3) step3.classList.remove('hidden');
+    var toAdd = [], merged = 0;
+    sortItems.forEach(function(item){
+      var target = sheet && sheet.mergeTarget ? sheet.mergeTarget(item) : null;
+      if(target){ applyMerge(target, item, 'dump', item._merge.via); merged++; }
+      else toAdd.push(item);
     });
+    var addedAt = Date.now();
+    toAdd.forEach(function(item, i){
+      var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+      // One ms apart, in the order they were said: equal-weight tasks then rank in
+      // spoken order (the ranking's tie-break is oldest first), not by random id.
+      t.createdAt = new Date(addedAt + i).toISOString();
+      store.addTask(t);
+      store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
+    });
+    window._sortItems = []; // applied: a second tap on confirm must not apply it twice
+    var ta = document.getElementById('dump-textarea');
+    if(ta) ta.value = '';
+    var sub = document.getElementById('ss-done-sub');
+    if(sub) sub.textContent = doneLine(toAdd.length, merged);
+    ['ss-step-1','ss-step-2'].forEach(function(id){ var el=document.getElementById(id); if(el) el.classList.add('hidden'); });
+    var step3=document.getElementById('ss-step-3'); if(step3) step3.classList.remove('hidden');
   });
 });
+function doneLine(added, merged){
+  var a = added ? 'Added '+added+' task'+(added!==1?'s':'')+'.' : 'Nothing new to add.';
+  var m = merged ? ' '+merged+' task'+(merged!==1?'s':'')+' already on your list got more weight.' : '';
+  return a + m + ' The biggest tile is what you said most loudly.';
+}
 
 /* --- bd-confirm: NOT intercepted since 2B (replace, don't stack) ---
    Breakdown confirm lives in block 2 with atomic replace semantics

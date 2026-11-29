@@ -1,7 +1,7 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
 import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
 import { inferWeights, checkinForDay } from './core-rank.js';
-import { aliasOpenTasks, collapseDuplicates } from './core-match.js';
+import { aliasOpenTasks, prepareDumpItems, isOpen } from './core-match.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -462,6 +462,27 @@ window.__paceVoice = { transcriptFromResults: transcriptFromResults };
 var _sortItems = [];
 var prioMap = {urgent:1, high:2, med:3, now:1, soon:3, later:4};
 
+/* The open task a sort-sheet item will merge into, or null (kept separate, or no match,
+   or that task is no longer open). */
+function mergeTarget(item){
+  if(!item || !item._merge || item._keepSeparate) return null;
+  var t = store.get().tasks.find(function(x){ return x.id === item._merge.id; });
+  return isOpen(t) ? t : null;
+}
+function matchedTask(item){
+  if(!item || !item._merge) return null;
+  var t = store.get().tasks.find(function(x){ return x.id === item._merge.id; });
+  return isOpen(t) ? t : null;
+}
+/* One gentle line: it is already on the list, and saying it again gives it more weight. */
+function mergeNoteHtml(t){
+  var paused = t.status === 'today' && t.notTodayUntil && t.notTodayUntil > localDateStr();
+  var name = '“<span class="ss-merge-name">'+escHtml(t.name)+'</span>”';
+  if(t.status === 'someday') return 'Waiting in Someday: '+name+' — this brings it back to today, with more weight';
+  if(paused) return 'Already on your list, set aside for today: '+name+' — this brings it back, with more weight';
+  return 'Already on your list: '+name+' — this gives it more weight';
+}
+
 function buildSortList(items){
   var el = document.getElementById('ss-list-1');
   el.innerHTML = '';
@@ -470,6 +491,22 @@ function buildSortList(items){
     var catLabel = (CAT[item.category]||CAT.admin).label;
     var row = document.createElement('div'); row.className='ss-row';
     var top = document.createElement('div'); top.className='ss-row-top';
+    var target = mergeTarget(item), matched = matchedTask(item);
+    if(target){
+      // A repeat of an open task: merged by default, no category needed.
+      row.classList.add('ss-row-merge');
+      top.innerHTML = '<span class="ss-sw '+catCls(target.category)+'"></span><span class="ss-name">'+escHtml(item.name)+'</span><span class="ss-meta">'+(CAT[target.category]||CAT.admin).label+'</span>';
+      row.appendChild(top);
+      var note = document.createElement('div'); note.className='ss-merge-note';
+      note.innerHTML = mergeNoteHtml(target);
+      row.appendChild(note);
+      var keep = document.createElement('button'); keep.type='button'; keep.className='ss-merge-toggle ss-keep-separate';
+      keep.textContent = 'keep as a separate task';
+      keep.addEventListener('click', function(){ item._keepSeparate = true; buildSortList(items); });
+      row.appendChild(keep);
+      el.appendChild(row);
+      return;
+    }
     if(item._needsCategory){
       // Low-confidence category: explicit "you decide" state instead of a silent guess
       top.innerHTML = '<span class="ss-sw ss-sw-unset"></span><span class="ss-name">'+escHtml(item.name)+'</span><button type="button" class="ss-cat-choose" aria-expanded="false" aria-label="Choose a category for this task">you decide</button>';
@@ -513,12 +550,20 @@ function buildSortList(items){
         row.appendChild(inp);
       }
     }
+    if(matched && item._keepSeparate){
+      var back = document.createElement('button'); back.type='button'; back.className='ss-merge-toggle ss-merge-again';
+      back.innerHTML = 'it’s the same as “'+escHtml(matched.name)+'” — merge it';
+      back.addEventListener('click', function(){ item._keepSeparate = false; buildSortList(items); });
+      row.appendChild(back);
+    }
     el.appendChild(row);
   });
   var sub = document.getElementById('ss-sub-1');
   if(sub){
     var methodNote = window._sortMethod === 'ai' ? ' · sorted with AI' : ' · simple sort';
-    sub.textContent = items.length+' thing'+(items.length!==1?'s':'')+' · grouped by where they seem to fit'+methodNote;
+    var nMerge = items.filter(function(it){ return mergeTarget(it); }).length;
+    sub.textContent = items.length+' thing'+(items.length!==1?'s':'')+' · grouped by where they seem to fit'
+      + (nMerge ? ' · '+nMerge+' already on your list' : '') + methodNote;
   }
 }
 
@@ -545,8 +590,10 @@ function buildEditList(items){
 function showSortSheet(items, method){
   window._sortMethod = method || 'simple';
   if(window._sortMethod !== 'ai') window._sortAliases = null; // same_as only counts for the request that made it
-  // The same task said twice in one dump is one task, said loudly (owner's rule 4).
-  _sortItems = collapseDuplicates(items, window._sortAliases);
+  // Owner's rule 4: the same task said twice in one dump is one task, said loudly,
+  // and an item that repeats an open task merges into it (the default; the row
+  // offers "keep as a separate task"). No modals on this path.
+  _sortItems = prepareDumpItems(items, store.get().tasks, window._sortAliases);
   window._sortItems = _sortItems;
   buildSortList(_sortItems);
   document.getElementById('ss-step-1').classList.remove('hidden');
@@ -708,7 +755,8 @@ document.getElementById('ss-back-btn').addEventListener('click', function(){
 // A "you decide" task is never saved with a silent guess: if any is still
 // unchosen, show step 1, open the first picker and ask gently. Returns false.
 function sortReadyToConfirm(){
-  var pending = _sortItems.filter(function(it){ return it._needsCategory; });
+  // Merged rows go into a task that already has a category: only rows being added need one.
+  var pending = _sortItems.filter(function(it){ return it._needsCategory && !mergeTarget(it); });
   if(!pending.length) return true;
   document.getElementById('ss-step-2').classList.add('hidden');
   document.getElementById('ss-step-1').classList.remove('hidden');
@@ -734,7 +782,7 @@ function sortItemToTask(item){
     capacity:VALID_CAP[item.capacity] ? item.capacity : 'med',
     types:[], why:whyVal, notes:[], emotion:null, status:'today', createdAt:new Date().toISOString(), completedAt:null};
 }
-window._paceSortSheet = { readyToConfirm: sortReadyToConfirm, toTask: sortItemToTask };
+window._paceSortSheet = { readyToConfirm: sortReadyToConfirm, toTask: sortItemToTask, mergeTarget: mergeTarget };
 
 document.getElementById('ss-go-today').addEventListener('click', function(){
   closeSortSheet();
