@@ -1,7 +1,7 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
 import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
 import { inferWeights, checkinForDay } from './core-rank.js';
-import { aliasOpenTasks, prepareDumpItems, isOpen } from './core-match.js';
+import { aliasOpenTasks, prepareDumpItems, isOpen, wordingNotes } from './core-match.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -801,7 +801,8 @@ function sortItemToTask(item){
     priority:(item.priority>=1 && item.priority<=5) ? item.priority : 3,
     energy:VALID_ENERGY[item.energy] ? item.energy : 'both',
     capacity:VALID_CAP[item.capacity] ? item.capacity : 'med',
-    types:[], why:whyVal, notes:[], emotion:null, status:'today', createdAt:new Date().toISOString(), completedAt:null};
+    types:[], why:whyVal, notes:wordingNotes(item.name, item._names, []), // a second wording said in this dump is kept
+    emotion:null, status:'today', createdAt:new Date().toISOString(), completedAt:null};
 }
 window._paceSortSheet = { readyToConfirm: sortReadyToConfirm, toTask: sortItemToTask, mergeTarget: mergeTarget };
 

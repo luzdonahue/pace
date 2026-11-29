@@ -439,3 +439,9 @@ test('dump prompt enforces the character cap itself, whatever list it is given',
   const grow = L.buildDumpPrompt('call mum', null, list).length - L.buildDumpPrompt('call mum', null, []).length;
   assert.ok(grow < 3400, 'grew by ' + grow);
 });
+
+test('a new task that absorbed a differently worded saying keeps that wording as a note', async () => {
+  const { collapseDuplicates, wordingNotes } = await import('../../core-match.js');
+  const [row] = collapseDuplicates([{ name: 'Email Sam about the invoice', priority: 3 }, { name: 'email sam about the invoice draft', priority: 3 }, { name: 'Email Sam about the invoice!', priority: 3 }]);
+  assert.deepEqual(wordingNotes(row.name, row._names, []), ['said again as: “email sam about the invoice draft”']);
+});

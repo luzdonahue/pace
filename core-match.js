@@ -269,6 +269,26 @@ function groupMerges(entries){
   return out;
 }
 
+/* Notes for wordings that say something `name` does not: 'said again as: “…”'.
+   Wordings with the same content words as the name, or as one already noted in
+   `notes`, add nothing. Used by a merge, and by a new task that absorbed a second
+   saying in the same dump, so no wording the person used is lost. */
+function wordingNotes(name, wordings, notes){
+  var key = function(n){ return contentWords(n).join(' '); };
+  var known = {}; known[key(name)] = 1;
+  (notes || []).forEach(function(n){ var m = /^said again as: “(.*)”$/.exec(n); if(m) known[key(m[1])] = 1; });
+  var out = [];
+  (wordings || []).forEach(function(n){
+    n = typeof n === 'string' ? n.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    if(!n || exactKey(n) === exactKey(name)) return;
+    var k = key(n);
+    if(known[k]) return;
+    known[k] = 1;
+    out.push('said again as: “' + n + '”');
+  });
+  return out;
+}
+
 /* What a merge changes on the existing task. `incoming` is the new item as said
    ({priority, why, …}); todayStr is the local 'YYYY-MM-DD'. Returns a patch for
    store.updateTask — the task itself is not touched.
@@ -298,17 +318,8 @@ function mergePatch(existing, incoming, todayStr){
   });
   // The new wording, when it says something the task did not ("card fraud" into
   // "Call the bank about the card"): never lose what the person said.
-  var key = function(n){ return contentWords(n).join(' '); };
-  var knownWordings = {}; knownWordings[key(existing.name)] = 1;
-  notes.forEach(function(n){ var m = /^said again as: “(.*)”$/.exec(n); if(m) knownWordings[key(m[1])] = 1; });
-  (Array.isArray(incoming.names) ? incoming.names : [incoming.name]).forEach(function(n){
-    n = typeof n === 'string' ? n.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-    if(!n || exactKey(n) === exactKey(existing.name)) return;
-    var k = key(n);
-    if(knownWordings[k]) return;
-    knownWordings[k] = 1;
-    notes.push('said again as: “' + n + '”');
-  });
+  var said = Array.isArray(incoming.names) ? incoming.names : (incoming._names || [incoming.name]);
+  notes = notes.concat(wordingNotes(existing.name, said, notes));
   var patch = {
     priority: Math.max(1, Math.min(ep - 1, ip)), // one step up, or the stronger priority just said
     repeatCount: count(existing.repeatCount, 1) + times,
@@ -322,4 +333,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, OPEN_LIST_CHARS, collapseDuplicates, prepareDumpItems, groupMerges };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, OPEN_LIST_CHARS, collapseDuplicates, prepareDumpItems, groupMerges, wordingNotes };
