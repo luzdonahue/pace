@@ -216,3 +216,57 @@ test('dump schema carries same_as (an alias or null), and the proxy worker accep
   assert.deepEqual(item.properties.same_as, { anyOf: [{ type: 'string' }, { type: 'null' }] });
   assert.equal(JSON.stringify(W2.dumpSchema(['health', 'home'])), JSON.stringify(L.dumpSchema(['health', 'home'])));
 });
+
+/* ---------- dedupe inside one dump ---------- */
+test('one dump: the same task said twice becomes one, said loudly (stronger priority, one step up), whys combined', async () => {
+  const { collapseDuplicates } = await import('../../core-match.js');
+  const items = [
+    { name: 'Water the plants', priority: 3, why: 'they look sad', category: 'home' },
+    { name: 'Email Sam about the invoice', priority: 3, why: '' },
+    { name: 'water plants', priority: 2, why: 'before the trip' },
+    { name: 'Water the plants!', priority: 4, why: 'they look sad' },
+    { name: 'Email Sam', priority: 3, why: '' }
+  ];
+  const out = collapseDuplicates(items);
+  assert.deepEqual(out.map(x => x.name), ['Water the plants', 'Email Sam about the invoice', 'Email Sam'], 'spoken order, first wording kept; "Email Sam" stays its own task');
+  assert.equal(out[0].priority, 1, 'stronger of 3, 2, 4 is 2; said again: one step up');
+  assert.equal(out[0].why, 'they look sad; before the trip');
+  assert.equal(out[0]._saidTimes, 3);
+  assert.equal(out[1].priority, 3, 'said once: unchanged');
+  assert.equal(out[1]._saidTimes, 1);
+  assert.equal(collapseDuplicates([{ name: 'Pay rent', priority: 1 }, { name: 'pay the rent', priority: 1 }])[0].priority, 1, 'never below 1');
+  assert.equal(items[0].priority, 3, 'input not mutated');
+});
+
+test('one dump: items the AI marks as the same open task collapse too, and the first confident category wins', async () => {
+  const { collapseDuplicates } = await import('../../core-match.js');
+  const by = { t1: 'pt' };
+  const out = collapseDuplicates([
+    { name: 'PT is overdue', priority: 3, same_as: 't1', _needsCategory: true, category: 'admin' },
+    { name: 'Book physio', priority: 3, same_as: 't1', category: 'health' },
+    { name: 'Call mum', priority: 3, same_as: 't9' }, { name: 'Text Jo', priority: 3, same_as: 't9' } // unknown alias: not grouped by it
+  ], by);
+  assert.equal(out.length, 3);
+  assert.equal(out[0].priority, 2);
+  assert.equal(out[0].category, 'health');
+  assert.equal(out[0]._needsCategory, false);
+});
+
+test('one dump: prepareDumpItems collapses, finds the open task each repeats, and joins items that repeat the same one', async () => {
+  const { prepareDumpItems } = await import('../../core-match.js');
+  const tasks = [T('ph', 3, { name: 'Call pharmacy — refill', notTodayUntil: '2026-11-15' }), T('wp', 4, { name: 'Water plants', status: 'someday' }), T('dn', 3, { name: 'Do the laundry', status: 'done' })];
+  const out = prepareDumpItems([
+    { name: 'Call the pharmacy about my refill', priority: 3 },
+    { name: 'Buy stamps', priority: 3 },
+    { name: 'water the plants', priority: 3 },
+    { name: 'Buy stamps', priority: 3 },
+    { name: 'do laundry', priority: 3 },
+    { name: 'ring pharmacy', priority: 2, same_as: 't1' }
+  ], tasks, { t1: 'ph' });
+  assert.deepEqual(out.map(x => [x.name, x._merge && x._merge.id, x._merge && x._merge.via, x.priority]), [
+    ['Call the pharmacy about my refill', 'ph', 'match', 1],
+    ['Buy stamps', null, null, 2],
+    ['water the plants', 'wp', 'match', 3],
+    ['do laundry', null, null, 3]
+  ]);
+});

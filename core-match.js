@@ -132,6 +132,74 @@ function resolveSameTask(item, tasks, byAlias){
   return m ? { task: m, via: 'match' } : null;
 }
 
+/* ---------- one dump ----------
+   Items in one dump that are the same task (the matcher says so, or the AI gave them
+   the same valid same_as) become one item. Saying it twice counts as said loudly:
+   the stronger priority, one step up (never below 1), with the whys combined.
+   The first wording and the spoken order are kept; inputs are not changed.
+   Each result carries _saidTimes (how many items it stands for). */
+function collapseDuplicates(items, byAlias){
+  var groups = [];
+  (Array.isArray(items) ? items : []).forEach(function(it){
+    if(!it || !it.name) return;
+    var alias = validAlias(it.same_as, byAlias);
+    var g = groups.find(function(g){
+      return (alias && g.aliases[alias]) || g.members.some(function(m){ return sameTask(m.name, it.name); });
+    });
+    if(!g){ g = { members: [], aliases: {} }; groups.push(g); }
+    g.members.push(it);
+    if(alias) g.aliases[alias] = 1;
+  });
+  return groups.map(function(g){ return joinItems(g.members); });
+}
+function validAlias(sa, byAlias){
+  return (typeof sa === 'string' && byAlias && Object.prototype.hasOwnProperty.call(byAlias, sa)) ? sa : null;
+}
+function joinItems(members){
+  var out = Object.assign({}, members[0]);
+  out._saidTimes = members.reduce(function(n, m){ return n + (m._saidTimes || 1); }, 0);
+  if(members.length < 2) return out;
+  var strongest = Math.min.apply(null, members.map(function(m){ return prio(m.priority); }));
+  out.priority = Math.max(1, strongest - 1);
+  var whys = [], seen = {};
+  members.forEach(function(m){
+    String(m.why || '').split(/;\s*/).forEach(function(w){
+      w = w.trim(); var k = w.toLowerCase();
+      if(w && !seen[k]){ seen[k] = 1; whys.push(w); }
+    });
+  });
+  out.why = whys.join('; ').slice(0, 140);
+  if(!out.same_as) out.same_as = (members.find(function(m){ return m.same_as; }) || {}).same_as || out.same_as;
+  if(out._needsCategory){
+    var sure = members.find(function(m){ return !m._needsCategory && m.category; });
+    if(sure){ out.category = sure.category; out._needsCategory = false; }
+  }
+  if(members.some(function(m){ return m._whyFromAI; })) out._whyFromAI = !!out.why;
+  return out;
+}
+
+/* A dump, ready for the sort sheet: duplicates collapsed, and each item that repeats
+   an open task marked _merge = {id, via:'ai'|'match'} (merge is the default; the
+   sheet lets the person keep it separate). Two items that repeat the same open task
+   are one item too. */
+function prepareDumpItems(items, tasks, byAlias){
+  var collapsed = collapseDuplicates(items, byAlias);
+  var byTarget = {}, out = [];
+  collapsed.forEach(function(it){
+    var hit = resolveSameTask(it, tasks, byAlias);
+    if(!hit){ out.push(Object.assign({}, it, { _merge: null })); return; }
+    var id = hit.task.id;
+    if(byTarget[id] != null){
+      var first = out[byTarget[id]];
+      out[byTarget[id]] = Object.assign(joinItems([first, it]), { _merge: first._merge });
+      return;
+    }
+    byTarget[id] = out.length;
+    out.push(Object.assign({}, it, { _merge: { id: id, via: hit.via } }));
+  });
+  return out;
+}
+
 /* What a merge changes on the existing task. `incoming` is the new item as said
    ({priority, why, …}); todayStr is the local 'YYYY-MM-DD'. Returns a patch for
    store.updateTask — the task itself is not touched.
@@ -165,4 +233,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, collapseDuplicates, prepareDumpItems };

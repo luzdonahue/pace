@@ -1,7 +1,7 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
 import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
 import { inferWeights, checkinForDay } from './core-rank.js';
-import { aliasOpenTasks } from './core-match.js';
+import { aliasOpenTasks, collapseDuplicates } from './core-match.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -545,7 +545,8 @@ function buildEditList(items){
 function showSortSheet(items, method){
   window._sortMethod = method || 'simple';
   if(window._sortMethod !== 'ai') window._sortAliases = null; // same_as only counts for the request that made it
-  _sortItems = items;
+  // The same task said twice in one dump is one task, said loudly (owner's rule 4).
+  _sortItems = collapseDuplicates(items, window._sortAliases);
   window._sortItems = _sortItems;
   buildSortList(_sortItems);
   document.getElementById('ss-step-1').classList.remove('hidden');
