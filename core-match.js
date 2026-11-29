@@ -131,8 +131,9 @@ function better(t, l, b, bl){
 /* ---------- AI-assisted matching ----------
    The dump prompt shows the model a short list of the person's open tasks under
    client-side aliases ("t1", "t2"…), never real ids. Today's tasks come first, then
-   the most recent, capped at OPEN_LIST_MAX. Returns {list:[{alias,name}], byAlias:{alias:id}}. */
+   the most recent, capped at OPEN_LIST_MAX tasks and OPEN_LIST_CHARS characters. Returns {list:[{alias,name}], byAlias:{alias:id}}. */
 var OPEN_LIST_MAX = 60;
+var OPEN_LIST_CHARS = 3000; // and at most this many characters in all, so a long list never crowds out the dump
 function aliasOpenTasks(tasks, max){
   max = max || OPEN_LIST_MAX;
   var open = (Array.isArray(tasks) ? tasks : []).filter(function(t){ return isOpen(t) && t.name && t.id; });
@@ -142,12 +143,16 @@ function aliasOpenTasks(tasks, max){
     var ca = String(a.createdAt || ''), cb = String(b.createdAt || '');
     return ca < cb ? 1 : ca > cb ? -1 : 0;
   });
-  var list = [], byAlias = {};
-  open.slice(0, max).forEach(function(t, i){
-    var alias = 't' + (i + 1);
-    list.push({ alias: alias, name: String(t.name).replace(/\s+/g, ' ').trim().slice(0, 120) });
-    byAlias[alias] = t.id;
-  });
+  var list = [], byAlias = {}, chars = 0;
+  for(var i = 0; i < open.length && list.length < max; i++){
+    var alias = 't' + (list.length + 1);
+    var name = String(open[i].name).replace(/\s+/g, ' ').trim().slice(0, 120);
+    var line = alias.length + 2 + name.length + 1; // "t1: name\n"
+    if(chars + line > OPEN_LIST_CHARS) break; // in priority order, so today's tasks are kept first
+    chars += line;
+    list.push({ alias: alias, name: name });
+    byAlias[alias] = open[i].id;
+  }
   return { list: list, byAlias: byAlias };
 }
 
@@ -317,4 +322,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, collapseDuplicates, prepareDumpItems, groupMerges };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX, OPEN_LIST_CHARS, collapseDuplicates, prepareDumpItems, groupMerges };

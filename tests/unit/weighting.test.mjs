@@ -418,3 +418,24 @@ test('merge keeps the new wording when it says something the task did not ("said
   const twice = mergePatch({ ...ex, notes: ['said again as: “call the bank about card fraud”'] }, { names: ['Call bank about card fraud', 'call the bank about the card'] }, DAY);
   assert.equal(twice.notes.filter(n => /said again as/.test(n)).length, 1, 'the same new wording is not noted twice');
 });
+
+test('open-task list is capped by total characters too (about 3,000), today first', async () => {
+  const { aliasOpenTasks, OPEN_LIST_CHARS } = await import('../../core-match.js');
+  assert.equal(OPEN_LIST_CHARS, 3000);
+  const long = []; for (let i = 0; i < 60; i++) long.push(T('L' + i, 3, { name: 'x'.repeat(200) + i, status: i < 10 ? 'someday' : 'today', createdAt: '2026-11-01T00:00:' + String(i).padStart(2, '0') + 'Z' }));
+  const a = aliasOpenTasks(long);
+  const chars = a.list.reduce((n, x) => n + x.alias.length + 2 + x.name.length + 1, 0);
+  assert.ok(chars <= 3000, 'list size ' + chars);
+  assert.ok(a.list.length >= 20 && a.list.length < 60);
+  assert.ok(a.list.every(x => long.find(t => t.id === a.byAlias[x.alias]).status === 'today'), 'today first: no Someday task squeezes out a today task');
+  const L = await import('../../core-logic.js');
+  const p = L.buildDumpPrompt('call mum', null, a.list).length - L.buildDumpPrompt('call mum', null, []).length;
+  assert.ok(p < 3400, 'prompt grows by about the list, not more: ' + p);
+});
+
+test('dump prompt enforces the character cap itself, whatever list it is given', async () => {
+  const L = await import('../../core-logic.js');
+  const list = Array.from({ length: 60 }, (_, i) => ({ alias: 't' + (i + 1), name: 'x'.repeat(200) }));
+  const grow = L.buildDumpPrompt('call mum', null, list).length - L.buildDumpPrompt('call mum', null, []).length;
+  assert.ok(grow < 3400, 'grew by ' + grow);
+});

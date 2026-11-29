@@ -1,6 +1,7 @@
 import { store } from './core-store.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
 import { inferWeights } from './core-rank.js';
+import { OPEN_LIST_CHARS } from './core-match.js';
 
 /* ===== HELPERS ===== */
 var CAT = {
@@ -565,9 +566,16 @@ function buildDumpPrompt(text, focusCategory, openTasks){
   ]});
   var open = (Array.isArray(openTasks) ? openTasks : []).filter(function(o){ return o && o.alias && o.name; });
   var clean = function(x){ return _stripTags(_stripTags(x, 'dump'), 'open_tasks'); };
-  var openLines = open.map(function(o){
-    return clean(String(o.alias)).replace(/\s+/g,'') + ': ' + clean(o.name).replace(/\s+/g,' ').trim().slice(0,120);
-  }).join('\n');
+  // Capped here too (the caller's list comes first-priority-first): at most
+  // OPEN_LIST_CHARS characters, so a long list never crowds out the dump.
+  var openChars = 0, kept = [];
+  open.forEach(function(o){
+    var line = clean(String(o.alias)).replace(/\s+/g,'') + ': ' + clean(o.name).replace(/\s+/g,' ').trim().slice(0,120);
+    if(openChars + line.length + 1 > OPEN_LIST_CHARS || kept.length >= 60) return;
+    openChars += line.length + 1; kept.push(line);
+  });
+  open = open.slice(0, kept.length);
+  var openLines = kept.join('\n');
   // The real list is wrapped in its own tag (titles cannot open or close it) and is data.
   // Real aliases are t1, t2…; the illustration below uses e1, e2, which never occur here.
   var openSection = open.length
