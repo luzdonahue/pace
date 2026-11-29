@@ -94,6 +94,44 @@ function better(t, l, b, bl){
   return String(t.createdAt || '') > String(b.createdAt || '');
 }
 
+/* ---------- AI-assisted matching ----------
+   The dump prompt shows the model a short list of the person's open tasks under
+   client-side aliases ("t1", "t2"…), never real ids. Today's tasks come first, then
+   the most recent, capped at OPEN_LIST_MAX. Returns {list:[{alias,name}], byAlias:{alias:id}}. */
+var OPEN_LIST_MAX = 60;
+function aliasOpenTasks(tasks, max){
+  max = max || OPEN_LIST_MAX;
+  var open = (Array.isArray(tasks) ? tasks : []).filter(function(t){ return isOpen(t) && t.name && t.id; });
+  open.sort(function(a, b){
+    var at = a.status === 'today' ? 0 : 1, bt = b.status === 'today' ? 0 : 1;
+    if(at !== bt) return at - bt;
+    var ca = String(a.createdAt || ''), cb = String(b.createdAt || '');
+    return ca < cb ? 1 : ca > cb ? -1 : 0;
+  });
+  var list = [], byAlias = {};
+  open.slice(0, max).forEach(function(t, i){
+    var alias = 't' + (i + 1);
+    list.push({ alias: alias, name: String(t.name).replace(/\s+/g, ' ').trim().slice(0, 120) });
+    byAlias[alias] = t.id;
+  });
+  return { list: list, byAlias: byAlias };
+}
+
+/* Which open task does this dump item repeat? item.same_as (from the model) counts
+   only when it is one of this request's aliases and that task is still open;
+   otherwise the matcher decides. Returns {task, via:'ai'|'match'} or null. */
+function resolveSameTask(item, tasks, byAlias){
+  var sa = item && item.same_as;
+  if(typeof sa === 'string' && byAlias && Object.prototype.hasOwnProperty.call(byAlias, sa)){
+    var id = byAlias[sa];
+    var t = (tasks || []).find(function(x){ return x && x.id === id; });
+    if(isOpen(t)) return { task: t, via: 'ai' };
+    if(t) return null; // the model was sure, but that task has been finished since: keep the item as new
+  }
+  var m = findSameTask(item, tasks);
+  return m ? { task: m, via: 'match' } : null;
+}
+
 /* What a merge changes on the existing task. `incoming` is the new item as said
    ({priority, why, …}); todayStr is the local 'YYYY-MM-DD'. Returns a patch for
    store.updateTask — the task itself is not touched.
@@ -127,4 +165,4 @@ function mergePatch(existing, incoming, todayStr){
 function prio(v, d){ v = Math.round(Number(v)); return (v >= 1 && v <= 5) ? v : (d || 3); }
 function count(v, d){ v = Number(v); return (isFinite(v) && v >= 1) ? Math.floor(v) : d; }
 
-export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH };
+export { mergePatch, findSameTask, sameTask, contentWords, likeness, isOpen, MATCH, aliasOpenTasks, resolveSameTask, OPEN_LIST_MAX };

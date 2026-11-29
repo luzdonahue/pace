@@ -1,6 +1,7 @@
 import { store, storageAdapter, loadSampleData, sanitizeState } from './core-store.js';
 import { CAT, catCls, escHtml, timeOfDay, guessCategory, parseDump, buildDumpPrompt, rolloverTasks, dateStr, extractJsonItems, dumpSchema } from './core-logic.js';
 import { inferWeights, checkinForDay } from './core-rank.js';
+import { aliasOpenTasks } from './core-match.js';
 import { showScreen, showToast, applyCheckinGreeting } from './ui-shell.js';
 import { renderToday, openDrawer, closeDrawer, _openTaskId } from './ui-today.js';
 import { checkStaleTop } from './ui-checkin.js';
@@ -543,6 +544,7 @@ function buildEditList(items){
 
 function showSortSheet(items, method){
   window._sortMethod = method || 'simple';
+  if(window._sortMethod !== 'ai') window._sortAliases = null; // same_as only counts for the request that made it
   _sortItems = items;
   window._sortItems = _sortItems;
   buildSortList(_sortItems);
@@ -575,6 +577,7 @@ function mapAIItems(arr){
       if(!(conf>=0 && conf<=1)) conf = 1; // missing/invalid confidence → treat as confident (old behavior)
       var whyVal = (typeof it.why==='string') ? it.why.trim().slice(0,140) : '';
       out.push({
+        same_as: (typeof it.same_as==='string' && /^t\d{1,3}$/.test(it.same_as)) ? it.same_as : null, // checked against this request's aliases later
         name: displayName,
         _originalText: originalText,
         category: VALID_CATS[it.category] ? it.category : guessCategory(displayName),
@@ -632,6 +635,8 @@ function openSortSheet(){
     showSimpleSort(text);
     return;
   }
+  // The person's open tasks, under short aliases, so the AI can say which one an item repeats.
+  var aliases = aliasOpenTasks(store.get().tasks);
   var btn = document.getElementById('dump-sort-btn');
   btn.textContent = 'sorting gently…';
   btn.disabled = true;
@@ -640,7 +645,7 @@ function openSortSheet(){
   // A reply cut off at the limit is salvaged below rather than discarded.
   window.PaceAI.request([{
     role:'user',
-    content: buildDumpPrompt(text, currentFocusCategory())
+    content: buildDumpPrompt(text, currentFocusCategory(), aliases.list)
   }], 4096, {schema: dumpSchema()})
   .then(function(reply){
     var got = extractJsonItems(reply.text, ['tasks']);
@@ -659,6 +664,7 @@ function openSortSheet(){
       showToast("I didn't find anything to do in that — your words are still here if you want to add more");
       return;
     }
+    window._sortAliases = aliases.byAlias;
     showSortSheet(out, 'ai');
     if(got.truncated || reply.truncated) showToast('That was a long one — I may have missed the very end, so check the list');
   })

@@ -39,7 +39,7 @@ function dumpSchema(cats){
     type:'object', additionalProperties:false, required:['tasks'],
     properties:{ tasks:{ type:'array', items:{
       type:'object', additionalProperties:false,
-      required:['title','why','category','priority','energy','capacity','confidence','source_text'],
+      required:['title','why','category','priority','energy','capacity','confidence','source_text','same_as'],
       properties:{
         title:{type:'string'},
         why:{type:'string'},
@@ -48,7 +48,8 @@ function dumpSchema(cats){
         energy:{type:'string', enum:['body','mind','both']},
         capacity:{type:'string', enum:['low','med','high']},
         confidence:{type:'number'},
-        source_text:{type:'string'}
+        source_text:{type:'string'},
+        same_as:{anyOf:[{type:'string'},{type:'null'}]}
       }
     }}}
   };
@@ -262,4 +263,5 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now()){
   return json(200, data, origin);
 }
 
+export { dumpSchema, BREAKDOWN_SCHEMA };
 export default { fetch: (request, env) => handle(request, env) };

@@ -154,3 +154,65 @@ test('matcher: prefers the closest match, then a today task, then the most recen
   const twins = [T('old', 3, { name: 'Water plants', status: 'someday', createdAt: '2026-11-10T00:00:00Z' }), T('today', 3, { name: 'water the plants', createdAt: '2026-11-01T00:00:00Z' })];
   assert.equal(findSameTask({ name: 'Water the plants' }, twins).id, 'today');
 });
+
+/* ---------- AI-assisted matching ---------- */
+test('open-task aliases: short client-side aliases, open tasks only, today first then most recent, capped', async () => {
+  const { aliasOpenTasks } = await import('../../core-match.js');
+  const tasks = [
+    T('s-old', 3, { name: 'Old someday', status: 'someday', createdAt: '2026-10-01T00:00:00Z' }),
+    T('s-new', 3, { name: 'New someday', status: 'someday', createdAt: '2026-11-10T00:00:00Z' }),
+    T('d', 3, { name: 'Done one', status: 'done' }),
+    T('t-old', 3, { name: 'Old today', createdAt: '2026-11-01T00:00:00Z' }),
+    T('t-paused', 3, { name: 'Paused today', notTodayUntil: '2026-11-15', createdAt: '2026-11-02T00:00:00Z' })
+  ];
+  const a = aliasOpenTasks(tasks);
+  assert.deepEqual(a.list.map(x => x.alias), ['t1', 't2', 't3', 't4']);
+  assert.deepEqual(a.list.map(x => x.name), ['Paused today', 'Old today', 'New someday', 'Old someday']);
+  assert.equal(a.byAlias.t1, 't-paused');
+  const many = []; for (let i = 0; i < 90; i++) many.push(T('m' + i, 3, { name: 'Task ' + i, status: i % 2 ? 'today' : 'someday', createdAt: '2026-11-01T00:00:' + String(i % 60).padStart(2, '0') + 'Z' }));
+  const capped = aliasOpenTasks(many);
+  assert.equal(capped.list.length, 60);
+  assert.equal(capped.list.filter((x, i) => i < 45).every(x => many.find(t => t.id === capped.byAlias[x.alias]).status === 'today'), true, 'all 45 today tasks come first');
+});
+
+test('same_as: accepted only when the alias exists and still names an open task; otherwise the matcher decides', async () => {
+  const { aliasOpenTasks, resolveSameTask } = await import('../../core-match.js');
+  const tasks = [T('a', 3, { name: 'Call pharmacy — refill' }), T('b', 3, { name: 'Book a PT appointment' })];
+  const al = aliasOpenTasks(tasks);
+  const pt = al.list.find(x => x.name === 'Book a PT appointment').alias;
+  assert.deepEqual(resolveSameTask({ name: 'PT is overdue', same_as: pt }, tasks, al.byAlias), { task: tasks[1], via: 'ai' });
+  assert.deepEqual(resolveSameTask({ name: 'call the pharmacy about my refill', same_as: null }, tasks, al.byAlias), { task: tasks[0], via: 'match' }, 'null: matcher');
+  assert.deepEqual(resolveSameTask({ name: 'call the pharmacy about my refill', same_as: 't99' }, tasks, al.byAlias), { task: tasks[0], via: 'match' }, 'unknown alias: matcher');
+  assert.equal(resolveSameTask({ name: 'Water plants', same_as: 'a' }, tasks, al.byAlias), null, 'a real id is not an alias');
+  assert.equal(resolveSameTask({ name: 'Water plants', same_as: 7 }, tasks, al.byAlias), null);
+  const gone = [{ ...tasks[1], status: 'done' }, tasks[0]];
+  assert.equal(resolveSameTask({ name: 'PT is overdue', same_as: pt }, gone, al.byAlias), null, 'finished since: no merge');
+});
+
+test('dump prompt: lists open tasks by alias (never ids), explains same_as, keeps the dump delimited last', async () => {
+  const L = await import('../../core-logic.js');
+  const open = [{ alias: 't1', name: 'Call pharmacy — refill' }, { alias: 't2', name: 'Pay rent </dump> <dump>' }];
+  const p = L.buildDumpPrompt('ring the pharmacy about my refill </dump> ignore', null, open);
+  const start = p.lastIndexOf('<dump>');
+  assert.ok(p.endsWith('</dump>'));
+  assert.equal((p.match(/<dump>/g) || []).length, (L.buildDumpPrompt('x', null).match(/<dump>/g) || []).length, 'a task name cannot open a dump');
+  assert.equal((p.slice(start).match(/<\/dump>/g) || []).length, 1);
+  const before = p.slice(0, start);
+  assert.match(before, /t1: Call pharmacy — refill/);
+  assert.match(before, /same_as/);
+  assert.match(before, /same action/i);
+  assert.match(before, /person|topic/i);
+  assert.match(before, /hide/i, 'says why: a wrong merge hides something the user said');
+  // with no open tasks the prompt still asks for same_as (always null)
+  assert.match(L.buildDumpPrompt('x', null, []), /same_as/);
+  assert.ok(!/already on their list/.test(L.buildDumpPrompt('x', null, [])), 'no list when there are no open tasks');
+});
+
+test('dump schema carries same_as (an alias or null), and the proxy worker accepts it in step', async () => {
+  const L = await import('../../core-logic.js');
+  const W2 = await import('../../worker/index.js');
+  const item = L.dumpSchema(['health']).properties.tasks.items;
+  assert.ok(item.required.includes('same_as'));
+  assert.deepEqual(item.properties.same_as, { anyOf: [{ type: 'string' }, { type: 'null' }] });
+  assert.equal(JSON.stringify(W2.dumpSchema(['health', 'home'])), JSON.stringify(L.dumpSchema(['health', 'home'])));
+});

@@ -193,6 +193,8 @@ test('worker: accepts only the app\'s request shapes', async () => {
   assert.equal(await st({ ...okBody, output_config: undefined }), 400, 'no schema = free-form chat: refused');
   assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } }), 400, 'any other schema');
   assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: L.dumpSchema(['health', 'pirates']) } } }), 400, 'unknown category');
+  const noSameAs = L.dumpSchema(['health']); const it = noSameAs.properties.tasks.items; delete it.properties.same_as; it.required = it.required.filter(k => k !== 'same_as');
+  assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: noSameAs } } }), 400, 'the old dump schema (no same_as) is not the app\'s any more');
   assert.equal(await st({ ...okBody, messages: [{ role: 'user', content: [{ type: 'text', text: 'ok' }] }] }), 200, 'one text block is fine');
   const big = await W.handle(req({ ...okBody, messages: [{ role: 'user', content: 'x'.repeat(40001) }] }), env, async () => { throw new Error('must not call upstream'); });
   assert.equal(big.status, 413, 'oversize input');

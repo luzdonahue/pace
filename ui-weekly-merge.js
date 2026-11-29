@@ -3,7 +3,7 @@ import { inferWeights } from './core-rank.js';
 // One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
 import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
-import { mergePatch, findSameTask } from './core-match.js';
+import { mergePatch, findSameTask, resolveSameTask } from './core-match.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -480,7 +480,8 @@ function runMergeQueue(items, idx, added, done){
   }
   var item = items[idx];
   var state = store.get();
-  var existing = similarTask(item.name, state.tasks);
+  var hit = resolveSameTask(item, state.tasks, window._sortAliases);
+  var existing = hit && hit.task;
   if(!existing){
     added.push(item);
     runMergeQueue(items, idx+1, added, done);
@@ -488,7 +489,7 @@ function runMergeQueue(items, idx, added, done){
   }
   showMergeModal(item.name, existing).then(function(choice){
     if(choice === 'merge'){
-      applyMerge(existing, item, 'dump', 'match');
+      applyMerge(existing, item, 'dump', hit.via);
       showToast('Merged — it’s moved up a little');
     } else if(choice==='keep'){
       added.push(item);
