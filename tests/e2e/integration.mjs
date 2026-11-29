@@ -7,11 +7,14 @@
 // scriptable fake, the voice library is routed to a fake module, and the AI API is mocked.
 process.env.TZ = 'America/Los_Angeles'; // node and the browser agree on the local day
 import fs from 'node:fs'; import path from 'node:path';
-import { serve, launch, makeState, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
+import { serve, launch, makeState as makeStateReal, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
 
 const TZ = 'America/Los_Angeles';
 const T0 = '2026-11-14T10:00:00-08:00';          // a Saturday morning in Los Angeles
 const DAY = '2026-11-14', NEXT = '2026-11-15', PREV = '2026-11-13';
+// Fixtures must use this suite's pinned day, not the real calendar day (the real date made
+// "checked in today" fall on another day and the app rightly asked for a check-in).
+const makeState = (over = {}, opts) => makeStateReal(Object.assign({ lastCheckinDate: DAY, lastActiveDate: DAY }, over), opts);
 const PHONE = { width: 390, height: 844 };
 const SHOTS = process.env.SHOTS ? path.resolve(ROOT, '..', 'pace-qa-shots') : null;
 if(SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
