@@ -275,6 +275,19 @@ function mergePatch(existing, incoming, todayStr){
     var known = [existing.why].concat(notes).some(function(x){ return typeof x === 'string' && x.trim().toLowerCase() === key; });
     if(!known) notes.push(why);
   });
+  // The new wording, when it says something the task did not ("card fraud" into
+  // "Call the bank about the card"): never lose what the person said.
+  var key = function(n){ return contentWords(n).join(' '); };
+  var knownWordings = {}; knownWordings[key(existing.name)] = 1;
+  notes.forEach(function(n){ var m = /^said again as: “(.*)”$/.exec(n); if(m) knownWordings[key(m[1])] = 1; });
+  (Array.isArray(incoming.names) ? incoming.names : [incoming.name]).forEach(function(n){
+    n = typeof n === 'string' ? n.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    if(!n || exactKey(n) === exactKey(existing.name)) return;
+    var k = key(n);
+    if(knownWordings[k]) return;
+    knownWordings[k] = 1;
+    notes.push('said again as: “' + n + '”');
+  });
   var patch = {
     priority: Math.max(1, Math.min(ep, ip) - 1),
     repeatCount: count(existing.repeatCount, 1) + 1,

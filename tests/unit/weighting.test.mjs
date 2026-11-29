@@ -368,3 +368,13 @@ test('inferWeights: filler ("have to", "must", "need to") never raises priority;
                         ['do the laundry asap', 1], ['the laundry is overdue', 1]])
     assert.equal(inferWeights(s).priority, p, s);
 });
+
+test('merge keeps the new wording when it says something the task did not ("said again as: …")', async () => {
+  const { mergePatch } = await import('../../core-match.js');
+  const ex = T('b', 3, { name: 'Call the bank about the card', notes: [] });
+  assert.deepEqual(mergePatch(ex, { name: 'call the bank about card fraud' }, DAY).notes,
+    ['came up again · ' + DAY, 'said again as: “call the bank about card fraud”']);
+  assert.deepEqual(mergePatch(ex, { name: 'call the bank about the card!' }, DAY).notes, ['came up again · ' + DAY], 'same words: no extra note');
+  const twice = mergePatch({ ...ex, notes: ['said again as: “call the bank about card fraud”'] }, { names: ['Call bank about card fraud', 'call the bank about the card'] }, DAY);
+  assert.equal(twice.notes.filter(n => /said again as/.test(n)).length, 1, 'the same new wording is not noted twice');
+});
