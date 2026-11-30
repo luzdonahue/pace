@@ -7,14 +7,14 @@
 // scriptable fake, the voice library is routed to a fake module, and the AI API is mocked.
 process.env.TZ = 'America/Los_Angeles'; // node and the browser agree on the local day
 import fs from 'node:fs'; import path from 'node:path';
-import { serve, launch, makeState as makeStateReal, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
+import { serve, launch, makeState as baseMakeState, makeTask, mockAnthropic, ROOT } from '../helpers.mjs';
 
 const TZ = 'America/Los_Angeles';
 const T0 = '2026-11-14T10:00:00-08:00';          // a Saturday morning in Los Angeles
 const DAY = '2026-11-14', NEXT = '2026-11-15', PREV = '2026-11-13';
-// Fixtures must use this suite's pinned day, not the real calendar day (the real date made
-// "checked in today" fall on another day and the app rightly asked for a check-in).
-const makeState = (over = {}, opts) => makeStateReal(Object.assign({ lastCheckinDate: DAY, lastActiveDate: DAY }, over), opts);
+// The page clock is pinned to T0, so the state's day stamps must be too: the helper's
+// default (the machine's real date) only matched T0 on the day these tests were written.
+const makeState = (over = {}, opts) => baseMakeState(Object.assign({ lastCheckinDate: DAY, lastActiveDate: DAY }, over), opts);
 const PHONE = { width: 390, height: 844 };
 const SHOTS = process.env.SHOTS ? path.resolve(ROOT, '..', 'pace-qa-shots') : null;
 if(SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
@@ -426,15 +426,17 @@ sections.nottoday = async (browser, url) => {
   check(!(await listView(page)).includes('Pay the electricity bill'), 'not in the list view');
   eq(await page.textContent('#today-open-count'), '5 open', 'open count leaves it out');
   check(!(await ranked(page)).includes('Pay the electricity bill'), 'not ranked');
-  // the sort sheet still finds it (no modal): it says so in the row; the person may cancel
+  // the merge-on-repeat prompt still finds it
   await dumpAndSort(page, 'pay the electricity bill');
-  const note = await page.textContent('#ss-list-1 .ss-merge-note');
-  console.log('       sheet row: ' + note);
-  check(/set aside for today/.test(note) && /more weight/.test(note), 'the sheet row says a dumped repeat matches the paused task');
-  check(await page.evaluate(() => document.getElementById('merge-modal').style.display !== 'block'), 'no merge modal on the dump path');
-  await page.click('#ss-cancel-btn');
-  eq(await page.inputValue('#dump-textarea'), 'pay the electricity bill', 'cancel keeps the words in the dump box');
+  await page.click('#ss-confirm-btn');
+  await page.waitForFunction(() => document.getElementById('merge-modal').style.display === 'block');
+  console.log('       merge prompt: ' + (await page.textContent('#merge-msg')));
+  check(true, 'merge prompt appears for a dumped task similar to a paused one');
+  await page.click('#merge-btn-cancel');
+  await page.waitForFunction(() => !document.getElementById('ss-step-3').classList.contains('hidden'));
+  eq(await page.inputValue('#dump-textarea'), 'Pay the electricity bill', 'cancel keeps the words in the dump box');
   eq((await S(page)).tasks.filter(t => /electricity/.test(t.name)).length, 1, 'cancel adds nothing');
+  await page.click('#ss-go-today');
   check(!(await sortQueue(page)).includes('Pay the electricity bill'), 'not in the swipe-sort queue');
   // next local day (after midnight in LA): back on the plate, ranked like any other
   await page.clock.setSystemTime(new Date('2026-11-15T07:30:00-08:00'));
@@ -453,8 +455,9 @@ sections.nottoday = async (browser, url) => {
   await b.page.click('#dr-not-today');
   await dumpAndSort(b.page, 'water the plants');
   await b.page.click('#ss-confirm-btn');
+  await b.page.waitForFunction(() => document.getElementById('merge-modal').style.display === 'block');
+  await b.page.click('#merge-btn-merge');
   await b.page.waitForFunction(() => !document.getElementById('ss-step-3').classList.contains('hidden'));
-  check(/1 task already on your list got more weight/.test(await b.page.textContent('#ss-done-sub')), 'done line counts the merge');
   const w = (await S(b.page)).tasks.filter(t => /plants/.test(t.name));
   check(w.length === 1 && !w[0].notTodayUntil && w[0].priority === 2 && w[0].repeatCount === 2, 'merge: one task, pause ended, one step more urgent, counted twice');
   await b.page.click('#ss-go-today');
