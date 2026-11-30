@@ -1,9 +1,9 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v26'; // v26: 45s AI timeout + tap-to-skip on dump sort, gentler dump placeholder
+var CACHE = 'pace-v27'; // v27: v26 AI timeout + tap-to-skip merged with v26 repeat merging/weighting (core-match.js); v25: apple-touch-icon, Google Fonts, review fixes
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',
-  './core-store.js', './core-logic.js', './core-dates.js', './core-rank.js',
+  './core-store.js', './core-logic.js', './core-dates.js', './core-rank.js', './core-match.js',
   './whisper-worker.js',
   './adapter-ai.js', './adapter-platform.js',
   './ui-shell.js', './ui-today.js', './ui-checkin.js', './ui-dump-sort.js',

@@ -193,6 +193,14 @@ test('worker: accepts only the app\'s request shapes', async () => {
   assert.equal(await st({ ...okBody, output_config: undefined }), 400, 'no schema = free-form chat: refused');
   assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: { type: 'object' } } } }), 400, 'any other schema');
   assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: L.dumpSchema(['health', 'pirates']) } } }), 400, 'unknown category');
+  const noSameAs = L.dumpSchema(['health']); const it = noSameAs.properties.tasks.items; delete it.properties.same_as; it.required = it.required.filter(k => k !== 'same_as');
+  assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: noSameAs } } }), 200, 'the previous dump schema (no same_as) still passes, for cached older app versions');
+  const extra = L.dumpSchema(['health']); extra.properties.tasks.items.properties.notes = { type: 'string' }; extra.properties.tasks.items.required.push('notes');
+  assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: extra } } }), 400, 'a schema with extra fields is refused');
+  const extraTop = L.dumpSchema(['health']); extraTop.properties.debug = { type: 'string' };
+  assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: extraTop } } }), 400, 'an extra top-level field is refused');
+  const extraOld = JSON.parse(JSON.stringify(noSameAs)); extraOld.properties.tasks.items.properties.x = { type: 'string' };
+  assert.equal(await st({ ...okBody, output_config: { format: { type: 'json_schema', schema: extraOld } } }), 400, 'the previous schema with an extra field is refused');
   assert.equal(await st({ ...okBody, messages: [{ role: 'user', content: [{ type: 'text', text: 'ok' }] }] }), 200, 'one text block is fine');
   const big = await W.handle(req({ ...okBody, messages: [{ role: 'user', content: 'x'.repeat(40001) }] }), env, async () => { throw new Error('must not call upstream'); });
   assert.equal(big.status, 413, 'oversize input');

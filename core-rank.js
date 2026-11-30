@@ -11,6 +11,11 @@
                energy-type fit  body/mind/both vs today's pain and focus, and the
                                 standing main challenge (profile.limitFactor)
                focus bonus      today's focus category moves up
+               avoidance        each time it was avoided ("not today", skipped in Sort,
+                                an important one swiped to later) it moves up a little
+               repeats          each time it came up again in a dump and was merged,
+                                it moves up a little (so a priority-1 task that keeps
+                                coming up still sorts ahead of other priority-1 tasks)
                category nudge   the user's category order, a tiny tie-breaker
    Nothing else is added to the score — not even a manual move — so whatever the
    inputs, a task's score stays inside its own band's reach (priority ± ADJ_CAP).
@@ -39,10 +44,16 @@ var W = {
   ENERGY_HIT:       0.35, // the kind of task today is hard on (body when pain is loud, mind when foggy) moves down this much
   ENERGY_RELIEF:    0.15, // the other kind moves up this much, because it is the kinder choice today
   ENERGY_BOTH:      0.15, // 'both' tasks move down this much for each side that is limiting
+  CARE_CATS:        ['health','selfcare'], // a LOW-effort task in one of these (meds, a rest window) is the kind choice on a
+                          // pain day: it gets the relief instead of the body penalty
   LIMIT_ALONE:      0.5,  // with no check-in today, the standing main challenge applies at this share of full strength
   LIMIT_REINFORCE:  0.25, // with a check-in, a limiting side that matches the main challenge counts this much extra
   FOCUS_BONUS:      0.6,  // a task in today's focus category moves up this much (unchanged from before)
   CAT_STEP:         0.04, // each place lower in the category order moves a task down this much (unchanged)
+  AVOID_STEP:       0.15, // each time a task was avoided ("not today", skipped or swiped to later in Sort) it moves up this much
+  AVOID_MAX:        4,    // avoidances counted at most this many, so a long-dodged task gets heavier but never shouts over everything
+  REPEAT_STEP:      0.1,  // each time a task came up again (beyond the first time it was said) it moves up this much
+  REPEAT_MAX:       3,    // repeats counted at most this many
   ADJ_KNEE:         0.6,  // fit adjustments up to this size count in full (so the old focus/category values are exact)
   ADJ_CAP:          0.95  // beyond the knee they are squeezed smoothly toward this and never reach it, so a task
                           // crosses at most one priority band, and two big adjustments still keep their order
@@ -96,7 +107,10 @@ function limits(ctx){
   return { body: body, mind: mind };
 }
 
-/* Score one task. Returns {score, parts:{priority, effort, energy, focus, category, adjust, capped}}. */
+/* A stored count as a whole number >= 0 (bad or missing values count as 0). */
+function count(v){ v = Number(v); return (isFinite(v) && v > 0) ? Math.floor(v) : 0; }
+
+/* Score one task. Returns {score, parts:{priority, effort, energy, focus, avoid, repeat, category, adjust, capped}}. */
 function scoreTask(task, ctx){
   ctx = ctx || {};
   var p = prio(task);
@@ -116,7 +130,13 @@ function scoreTask(task, ctx){
   var lim = limits(ctx);
   var en = task && task.energy; if(en !== 'body' && en !== 'mind') en = 'both';
   var energy = 0;
-  if(en === 'body') energy = lim.body * W.ENERGY_HIT - lim.mind * W.ENERGY_RELIEF;
+  var care = task && task.capacity === 'low' && W.CARE_CATS.indexOf(task.category) > -1;
+  if(care && lim.body){
+    // Care on a pain day: the body side is relief, not a penalty; the mind side is unchanged.
+    energy = -lim.body * W.ENERGY_RELIEF + (en === 'mind' ? 0 : en === 'body' ? -lim.mind * W.ENERGY_RELIEF : lim.mind * W.ENERGY_BOTH)
+           + (en === 'mind' ? lim.mind * W.ENERGY_HIT : 0);
+  }
+  else if(en === 'body') energy = lim.body * W.ENERGY_HIT - lim.mind * W.ENERGY_RELIEF;
   else if(en === 'mind') energy = lim.mind * W.ENERGY_HIT - lim.body * W.ENERGY_RELIEF;
   else energy = (lim.body + lim.mind) * W.ENERGY_BOTH;
 
@@ -126,12 +146,18 @@ function scoreTask(task, ctx){
   var ci2 = cats.indexOf(task && task.category);
   var category = W.CAT_STEP * (ci2 >= 0 ? ci2 : cats.length);
 
-  var raw = effort + energy + focus + category;
+  // Avoidance: in proportion to how often it was avoided, up to AVOID_MAX times.
+  var avoid = -W.AVOID_STEP * Math.min(count(task && task.puntCount), W.AVOID_MAX);
+
+  // Repeats: said again (and merged) — repeatCount counts the first time too.
+  var repeat = -W.REPEAT_STEP * Math.min(Math.max(count(task && task.repeatCount) - 1, 0), W.REPEAT_MAX);
+
+  var raw = effort + energy + focus + avoid + repeat + category;
   var adjust = squeeze(raw);
   return {
     score: round4(p + adjust),
     parts: { priority: p, effort: round4(effort), energy: round4(energy), focus: round4(focus),
-             category: round4(category), adjust: round4(adjust), capped: adjust !== raw }
+             avoid: round4(avoid) || 0, repeat: round4(repeat) || 0, category: round4(category), adjust: round4(adjust), capped: adjust !== raw }
   };
 }
 
@@ -187,13 +213,17 @@ function arrangeSets(scored, todayStr){
    Returns {priority:1-5, energy:'body'|'mind'|'both', capacity:'low'|'med'|'high'}. */
 var RX = {
   urgent:  /\b(urgent(ly)?|asap|a\.s\.a\.p|emergency|immediately|right away|right now|overdue|past due|final notice|critical)\b/,
-  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|must|have to|need to make sure|important|don'?t forget|can'?t forget)\b/,
+  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|important|don'?t forget|can'?t forget)\b/,
   later:   /\b(someday|some day|eventually|whenever|no rush|not urgent|at some point|one day|low priority|if i have time|when i get a chance|would be nice|no hurry|sometime)\b/,
   body:    /\b(clean|cleaning|laundry|dishes|wash|vacuum|mop|sweep|tidy|declutter|garden|gardening|water the|weed|mow|walk|run|exercise|stretch|yoga|gym|shower|bath|cook|cooking|bake|groceries|grocery|shop|shopping|errand|errands|pick up|drop off|carry|lift|move the|drive|post office|take out|trash|bins|repair|fix the|paint the|change the sheets|make the bed)\b/,
   mind:    /\b(email|e-mail|write|read|reply|respond|text|message|plan|research|budget|tax|taxes|form|forms|fill out|password|passwords|spreadsheet|review|decide|study|report|invoice|bill|bills|pay|book|schedule|calendar|apply|application|update|call|phone|ring|look up|figure out|learn|draft|edit|proposal|audit|bank|account)\b/,
   big:     /\b(deep clean|whole|entire|all the|everything|project|taxes|tax return|move house|moving|renovate|overhaul|declutter|organi[sz]e|sort out|audit|finish the|thesis|report|proposal|application|spring clean|garage|attic)\b/,
   small:   /\b(quick|quickly|just|tiny|small|text|reply|call|refill|water the|take (my )?(meds|medication|pills)|pay the|book|order|check|send|confirm|cancel|rsvp|sign|5 ?min(ute)?s?|five minutes)\b/
 };
+/* Speech is full of "have to", "must", "need to", "need to make sure": they are how
+   people talk, not urgency, so they never raise priority. Real urgency still does:
+   dates and deadlines, today/tonight/tomorrow, "asap", "really need", "important",
+   "don't forget", "overdue". */
 function inferWeights(text){
   var t = ' ' + String(text || '').toLowerCase().replace(/[’']/g, "'") + ' ';
   var priority = 3;

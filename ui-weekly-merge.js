@@ -3,6 +3,7 @@ import { inferWeights } from './core-rank.js';
 // One shared copy of the week/day/streak helpers; days are the user's LOCAL days.
 import { guessCategory, getMondayOfWeek, dateStr, calcStreak } from './core-logic.js';
 import { localDateStr, localDayOfISO } from './core-dates.js';
+import { mergePatch, findSameTask, resolveSameTask, groupMerges } from './core-match.js';
 (function(){
 'use strict';
 var store = window.Pace.store;
@@ -365,41 +366,9 @@ var showToast = function(msg){
   setTimeout(function(){t.classList.remove('is-shown');},2600);
 };
 
-/* --- Similarity helper --- */
-var STOP = {the:1,a:1,an:1,my:1,to:1,for:1,and:1,in:1,of:1,on:1,it:1,is:1,i:1};
-function normalize(str){
-  return str.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(function(w){ return w.length>0 && !STOP[w]; }).join(' ');
-}
-function tokenSet(str){
-  var tokens = normalize(str).split(' ');
-  var set = {};
-  tokens.forEach(function(t){ if(t) set[t]=1; });
-  return set;
-}
-function jaccard(a, b){
-  var sa = tokenSet(a), sb = tokenSet(b);
-  var inter=0, union=0;
-  var all = Object.assign({}, sa, sb);
-  Object.keys(all).forEach(function(k){
-    if(sa[k] && sb[k]) inter++;
-    union++;
-  });
-  return union===0 ? 0 : inter/union;
-}
-function similarTask(name, tasks){
-  var norm = normalize(name);
-  if(norm.length < 4) return null;
-  var active = tasks.filter(function(t){ return t.status==='today'||t.status==='someday'; });
-  for(var i=0;i<active.length;i++){
-    var t = active[i];
-    var tn = normalize(t.name);
-    if(tn.length < 4) continue;
-    if(jaccard(norm, tn) >= 0.5) return t;
-    if(norm.length>=4 && tn.indexOf(norm)>-1) return t;
-    if(tn.length>=4 && norm.indexOf(tn)>-1) return t;
-  }
-  return null;
-}
+/* --- Same task? One shared, pure matcher (core-match.js) for the dump, quick-add
+   and goal-to-today: open tasks only, normalised words, no raw substring rule. --- */
+function similarTask(name, tasks){ return findSameTask({name:name}, tasks); }
 window._similarTask = similarTask;
 
 /* --- Merge modal logic --- */
@@ -445,8 +414,20 @@ document.getElementById('merge-btn-cancel').addEventListener('click', function()
   if(_mergeResolve){ _mergeResolve('cancel'); _mergeResolve=null; }
 });
 
+/* --- Apply one merge (owner's rule 4): the existing task gains weight, see mergePatch.
+   The event carries no task text, like every other event. --- */
+function applyMerge(existing, incoming, source, via){
+  var wasSomeday = existing.status === 'someday';
+  var wasPaused = !!(existing.notTodayUntil && existing.notTodayUntil > localDateStr());
+  var patch = mergePatch(existing, incoming, localDateStr());
+  store.updateTask(existing.id, patch);
+  store.logEvent('task_merged', {source:source, via:via, priority:patch.priority, repeatCount:patch.repeatCount, fromSomeday:wasSomeday, wasPaused:wasPaused, checkinLevel:store._checkinLevel()});
+  return patch;
+}
+window._paceApplyMerge = applyMerge;
+
 /* --- Core add-with-merge --- */
-function addTaskWithMerge(taskObj, onDone){
+function addTaskWithMerge(taskObj, onDone, opts){
   var state = store.get();
   var existing = similarTask(taskObj.name, state.tasks);
   if(!existing){
@@ -457,17 +438,7 @@ function addTaskWithMerge(taskObj, onDone){
   }
   showMergeModal(taskObj.name, existing).then(function(choice){
     if(choice === 'merge'){
-      var today = localDateStr();
-      var updates = {
-        priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1,
-        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
-      };
-      if(existing.status === 'someday') updates.status = 'today';
-      var notes = (existing.notes||[]).slice();
-      notes.push('came up again · '+today);
-      updates.notes = notes;
-      store.updateTask(existing.id, updates);
+      applyMerge(existing, taskObj, opts && opts.source || 'manual', 'match');
       showToast('Merged — it’s moved up a little');
     } else if(choice === 'keep'){
       store.addTask(taskObj);
@@ -496,51 +467,14 @@ if(eqa){
       // cancel = "let me reconsider" — never discard what they typed
       if(choice !== 'cancel') el.value='';
       renderToday();
-    });
+    }, {source:'quick'});
   });
 }
 
-/* --- Intercept: dump sort-sheet confirm (ss-confirm-btn, ss-save-btn) --- */
-// Patch the ss-confirm & ss-save buttons to run merge queue
-function runMergeQueue(items, idx, added, done){
-  if(idx >= items.length){
-    done(added);
-    return;
-  }
-  var item = items[idx];
-  var state = store.get();
-  var existing = similarTask(item.name, state.tasks);
-  if(!existing){
-    added.push(item);
-    runMergeQueue(items, idx+1, added, done);
-    return;
-  }
-  showMergeModal(item.name, existing).then(function(choice){
-    if(choice === 'merge'){
-      var today = localDateStr();
-      var updates = {
-        priority: Math.max(1, (existing.priority||3)-1),
-        repeatCount: (existing.repeatCount||1)+1,
-        notTodayUntil: undefined // it came up again today — end any "not today" pause so it is visible
-      };
-      if(existing.status==='someday') updates.status='today';
-      var notes = (existing.notes||[]).slice();
-      notes.push('came up again · '+today);
-      updates.notes=notes;
-      store.updateTask(existing.id, updates);
-      showToast('Merged — it’s moved up a little');
-    } else if(choice==='keep'){
-      added.push(item);
-    } else {
-      // cancel: don't add it, but don't lose it either — its text goes back
-      // into the dump box after the queue finishes.
-      (added._setAsideNames = added._setAsideNames||[]).push(item.name);
-    }
-    runMergeQueue(items, idx+1, added, done);
-  });
-}
-
-// Override ss-confirm-btn and ss-save-btn
+/* --- The dump sort-sheet confirm (ss-confirm-btn, ss-save-btn) ---
+   No modals on this path. The sheet already shows, row by row, which items repeat an
+   open task (merge is the default, "keep as a separate task" opts out). Confirming
+   applies those merges and adds the rest, then says how many of each. */
 ['ss-confirm-btn','ss-save-btn'].forEach(function(btnId){
   var btn = document.getElementById(btnId);
   if(!btn) return;
@@ -549,32 +483,48 @@ function runMergeQueue(items, idx, added, done){
   newBtn.addEventListener('click', function(){
     var sortItems = window._sortItems || [];
     if(!sortItems.length) return;
-    // The one confirm path for the dump sort sheet. "You decide" tasks must get a
-    // category from the user first — never saved with a silent guess.
+    // The one confirm path for the dump sort sheet. "You decide" tasks being added must
+    // get a category from the user first — never saved with a silent guess.
     var sheet = window._paceSortSheet;
     if(sheet && !sheet.readyToConfirm()) return;
-    runMergeQueue(sortItems.slice(), 0, [], function(toAdd){
-      var addedAt = Date.now();
-      toAdd.forEach(function(item, i){
-        var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
-        // One ms apart, in the order they were said: equal-weight tasks then rank in
-        // spoken order (the ranking's tie-break is oldest first), not by random id.
-        t.createdAt = new Date(addedAt + i).toISOString();
-        store.addTask(t);
-        store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
-      });
-      var setAside = toAdd._setAsideNames || [];
-      var ta = document.getElementById('dump-textarea');
-      if(ta) ta.value = setAside.join('\n'); // cancelled items stay in the dump box, nothing is lost
-      var sub = document.getElementById('ss-done-sub');
-      if(sub) sub.textContent = 'Added '+toAdd.length+' task'+(toAdd.length!==1?'s':'')+'.'
-        + (setAside.length ? ' Kept '+setAside.length+' in your dump box for later.' : '')
-        + ' The biggest tile is what you said most loudly.';
-      ['ss-step-1','ss-step-2'].forEach(function(id){ var el=document.getElementById(id); if(el) el.classList.add('hidden'); });
-      var step3=document.getElementById('ss-step-3'); if(step3) step3.classList.remove('hidden');
+    // Rows merging into an open task that is still open (checked now, not when the
+    // sheet opened: a target finished or deleted since becomes an add). Several rows
+    // into one task are merged once, with their sayings combined.
+    var toAdd = [], entries = [];
+    sortItems.forEach(function(item){
+      var target = sheet && sheet.mergeTarget ? sheet.mergeTarget(item) : null;
+      if(target) entries.push({target: target, item: item});
+      else toAdd.push(item);
     });
+    var groups = groupMerges(entries);
+    groups.forEach(function(g){
+      var vias = g.items.map(function(it){ return it._merge.via; });
+      applyMerge(g.target, g.incoming, 'dump', vias.indexOf('ai') > -1 ? 'ai' : 'match');
+    });
+    var merged = groups.length;
+    var addedAt = Date.now();
+    toAdd.forEach(function(item, i){
+      var t = sheet ? sheet.toTask(item) : {id:Math.random().toString(36).slice(2,10),name:item.name,category:item.category||'admin',priority:item.priority||3,energy:item.energy||'both',capacity:item.capacity||'med',types:[],why:item.why||'',notes:[],emotion:null,status:'today',createdAt:new Date().toISOString(),completedAt:null};
+      // One ms apart, in the order they were said: equal-weight tasks then rank in
+      // spoken order (the ranking's tie-break is oldest first), not by random id.
+      t.createdAt = new Date(addedAt + i).toISOString();
+      store.addTask(t);
+      store.logEvent('task_added', {source:'dump', energy:t.energy, capacity:t.capacity, category:t.category, types:[], checkinLevel:store._checkinLevel()}); // item 4
+    });
+    window._sortItems = []; // applied: a second tap on confirm must not apply it twice
+    var ta = document.getElementById('dump-textarea');
+    if(ta) ta.value = '';
+    var sub = document.getElementById('ss-done-sub');
+    if(sub) sub.textContent = doneLine(toAdd.length, merged);
+    ['ss-step-1','ss-step-2'].forEach(function(id){ var el=document.getElementById(id); if(el) el.classList.add('hidden'); });
+    var step3=document.getElementById('ss-step-3'); if(step3) step3.classList.remove('hidden');
   });
 });
+function doneLine(added, merged){
+  var a = added ? 'Added '+added+' task'+(added!==1?'s':'')+'.' : 'Nothing new to add.';
+  var m = merged ? ' '+merged+' task'+(merged!==1?'s':'')+' already on your list got more weight.' : '';
+  return a + m + ' The biggest tile is what you said most loudly.';
+}
 
 /* --- bd-confirm: NOT intercepted since 2B (replace, don't stack) ---
    Breakdown confirm lives in block 2 with atomic replace semantics
