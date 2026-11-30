@@ -1,5 +1,5 @@
 /* Pace service worker — cache-first so the app opens instantly, even offline. */
-var CACHE = 'pace-v27'; // v27: v26 AI timeout + tap-to-skip merged with v26 repeat merging/weighting (core-match.js); v25: apple-touch-icon, Google Fonts, review fixes
+var CACHE = 'pace-v28'; // v28: care-task exemption on checked-in pain days only; "really have to" counts as urgent; v27: repeat merging + weighting
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   // ES modules — every file must be cached or the app white-screens offline
   './boot.js',

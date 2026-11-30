@@ -23,6 +23,14 @@ User-facing copy is warm and shame-free.
    creating a duplicate, and the merge adds weight to that task for importance. The same
    task said twice in one dump also becomes one task with extra weight.
 
+## Owner decisions (confirmed)
+- On a day the person checked in with high pain, low-effort health and self-care tasks
+  (meds, rest) count as the kind choice and come first. Without a check-in, no exemption.
+- "Really have to" counts as urgency, like "really need". Plain "have to", "must" and
+  "need to" are speech filler and never raise priority.
+- AI stays off by default (no proxy deployed, `PROXY_URL` empty) until the owner decides
+  on cost. Do not deploy the proxy or set `PROXY_URL` without asking.
+
 ## Working rules
 - Every screen that shows or counts today's tasks goes through `rankTasks` with a ctx from
   `buildRankCtx`. A "day" is the user's local day (`core-dates.js`), never a UTC date.

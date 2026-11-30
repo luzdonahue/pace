@@ -394,6 +394,11 @@ test('pain day: low-effort health and self-care tasks are the kind choice — re
   const c = ctx({ checkin: pain });
   assert.ok(scoreTask(T('Physio exercises', 2, { energy: 'body', capacity: 'med', category: 'health' }), c).parts.energy > 0, 'a medium-effort body task still counts as hard on a pain day');
   assert.ok(scoreTask(T('Carry the bins', 2, { energy: 'body', capacity: 'low', category: 'home' }), c).parts.energy > 0, 'a low-effort chore still counts as hard');
+  // owner decision: the exemption is for checked-in pain days only — with no check-in today,
+  // a "body" main challenge treats a care task like any other body task
+  const meds = T('Take evening meds', 2, { energy: 'body', capacity: 'low', category: 'health' });
+  assert.ok(scoreTask(meds, ctx({ checkin: null, limitFactor: 'body' })).parts.energy > 0, 'no check-in: no care exemption');
+  assert.ok(scoreTask(meds, ctx({ checkin: { date: DAY, energy: 5, pain: 2, focus: 6 }, limitFactor: 'body' })).parts.energy <= 0, 'low-pain check-in: no body penalty either');
   const fog = ctx({ checkin: { date: DAY, energy: 5, pain: 2, focus: 2 } });
   assert.equal(scoreTask(T('m', 2, { energy: 'mind', capacity: 'low', category: 'health' }), fog).parts.energy, W.ENERGY_HIT, 'a foggy day is unchanged');
 });
@@ -403,7 +408,7 @@ test('inferWeights: filler ("have to", "must", "need to") never raises priority;
   const plain = inferWeights('do the laundry');
   for (const s of ['I have to do the laundry', 'I need to do the laundry', 'do the laundry', 'I must do the laundry', 'I need to make sure I do the laundry'])
     assert.deepEqual(inferWeights(s), plain, s);
-  for (const [s, p] of [['I really need to do the laundry', 2], ['do the laundry today', 2], ['do the laundry tonight', 2], ['do the laundry tomorrow', 2],
+  for (const [s, p] of [['I really need to do the laundry', 2], ['I really have to do the laundry', 2], ["I really, really have to call the bank", 2], ['do the laundry today', 2], ['do the laundry tonight', 2], ['do the laundry tomorrow', 2],
                         ["don't forget the laundry", 2], ['important: do the laundry', 2], ['laundry by Friday', 2], ['laundry deadline', 2],
                         ['do the laundry asap', 1], ['the laundry is overdue', 1]])
     assert.equal(inferWeights(s).priority, p, s);
