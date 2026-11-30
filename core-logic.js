@@ -555,7 +555,7 @@ function buildDumpPrompt(text, focusCategory){
     {title:'Clean the kitchen', why:'', category:'home', priority:3, energy:'body', capacity:'high', confidence:0.95, source_text:'the kitchen is a disaster'},
     {title:'Look into a budgeting app', why:'', category:'admin', priority:4, energy:'mind', capacity:'med', confidence:0.85, source_text:'maybe look into a new budgeting app at some point'}
   ]});
-  var ACCTS = 'Chase Ink, Discover, Avant, Capital One';
+  var ACCTS = 'Maple Rewards, Harbor Bank, Lark, Summit One'; // made-up names (never real accounts)
   var ex3 = JSON.stringify({tasks:[
     {title:'Change passwords — '+ACCTS, why:'', category:'admin', priority:3, energy:'mind', capacity:'med', confidence:0.95, source_text:'each of these needs password change'},
     {title:'Add to Bitwarden — '+ACCTS, why:'', category:'admin', priority:3, energy:'mind', capacity:'med', confidence:0.95, source_text:'added to bitwarden'},
@@ -591,7 +591,7 @@ function buildDumpPrompt(text, focusCategory){
   '(Three actions, split where each new verb starts. "cause I\'m almost out" is the reason for the pharmacy call, so it is that task\'s why and makes it priority 1. "so tired this week" is about the week, not one task, so it is left out. The invoice could be work or personal, so its confidence is lower.)\n\n' +
   '2) Statements that imply a task\n<dump>PT is overdue. the kitchen is a disaster. maybe look into a new budgeting app at some point</dump>\n' + ex2 + '\n' +
   '(Each statement has one obvious action, so that action is the title. "maybe … at some point" makes the app idea priority 4.)\n\n' +
-  '3) A list of things, then what to do with each\n<dump>Chase ink / Discover / Avant / Capital one\neach of these needs password change, added to bitwarden, update due date in calendar, review recurring payments, adjusting what each of these does</dump>\n' + ex3 + '\n' +
+  '3) A list of things, then what to do with each\n<dump>Maple rewards / Harbor bank / Lark / Summit one\neach of these needs password change, added to bitwarden, update due date in calendar, review recurring payments, adjusting what each of these does</dump>\n' + ex3 + '\n' +
   '(Four actions is fewer than the accounts, so one task per action with the accounts in the title. "adjusting what each of these does" is too vague to act on, so it became the why of the closest task.)\n\n' +
   'Reply with only the JSON object {"tasks":[…]} and no other text. If nothing in the dump is something to do, reply {"tasks":[]}.\n\n' +
   '<dump>' + _stripTags(text, 'dump') + '</dump>';
