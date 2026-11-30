@@ -45,7 +45,7 @@ var W = {
   ENERGY_RELIEF:    0.15, // the other kind moves up this much, because it is the kinder choice today
   ENERGY_BOTH:      0.15, // 'both' tasks move down this much for each side that is limiting
   CARE_CATS:        ['health','selfcare'], // a LOW-effort task in one of these (meds, a rest window) is the kind choice on a
-                          // pain day: it gets the relief instead of the body penalty
+                          // checked-in pain day: it gets the relief instead of the body penalty
   LIMIT_ALONE:      0.5,  // with no check-in today, the standing main challenge applies at this share of full strength
   LIMIT_REINFORCE:  0.25, // with a check-in, a limiting side that matches the main challenge counts this much extra
   FOCUS_BONUS:      0.6,  // a task in today's focus category moves up this much (unchanged from before)
@@ -130,7 +130,10 @@ function scoreTask(task, ctx){
   var lim = limits(ctx);
   var en = task && task.energy; if(en !== 'body' && en !== 'mind') en = 'both';
   var energy = 0;
-  var care = task && task.capacity === 'low' && W.CARE_CATS.indexOf(task.category) > -1;
+  // Owner decision: only on a day the person checked in with loud pain — not from the
+  // standing main challenge alone.
+  var painDay = !!(ci && num(ci.pain, 0) >= W.PAIN_HIGH);
+  var care = painDay && task && task.capacity === 'low' && W.CARE_CATS.indexOf(task.category) > -1;
   if(care && lim.body){
     // Care on a pain day: the body side is relief, not a penalty; the mind side is unchanged.
     energy = -lim.body * W.ENERGY_RELIEF + (en === 'mind' ? 0 : en === 'body' ? -lim.mind * W.ENERGY_RELIEF : lim.mind * W.ENERGY_BOTH)
@@ -213,7 +216,7 @@ function arrangeSets(scored, todayStr){
    Returns {priority:1-5, energy:'body'|'mind'|'both', capacity:'low'|'med'|'high'}. */
 var RX = {
   urgent:  /\b(urgent(ly)?|asap|a\.s\.a\.p|emergency|immediately|right away|right now|overdue|past due|final notice|critical)\b/,
-  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|important|don'?t forget|can'?t forget)\b/,
+  soon:    /\b(today|tonight|tomorrow|this morning|this afternoon|this evening|deadline|due|by (mon|tues|wednes|thurs|fri|satur|sun)day|by the \d+|before (mon|tues|wednes|thurs|fri|satur|sun)day|really need|really have to|really gotta|important|don'?t forget|can'?t forget)\b/,
   later:   /\b(someday|some day|eventually|whenever|no rush|not urgent|at some point|one day|low priority|if i have time|when i get a chance|would be nice|no hurry|sometime)\b/,
   body:    /\b(clean|cleaning|laundry|dishes|wash|vacuum|mop|sweep|tidy|declutter|garden|gardening|water the|weed|mow|walk|run|exercise|stretch|yoga|gym|shower|bath|cook|cooking|bake|groceries|grocery|shop|shopping|errand|errands|pick up|drop off|carry|lift|move the|drive|post office|take out|trash|bins|repair|fix the|paint the|change the sheets|make the bed)\b/,
   mind:    /\b(email|e-mail|write|read|reply|respond|text|message|plan|research|budget|tax|taxes|form|forms|fill out|password|passwords|spreadsheet|review|decide|study|report|invoice|bill|bills|pay|book|schedule|calendar|apply|application|update|call|phone|ring|look up|figure out|learn|draft|edit|proposal|audit|bank|account)\b/,
